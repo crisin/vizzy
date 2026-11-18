@@ -12,6 +12,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { BCVisualizer } from "butterchurn";
 import { getBasePresetKeys } from "butterchurn-presets/presetPackMeta.js";
 import { keyLabel, matchKey, withKey } from "./keys";
+import { contextLost, NOTICE_LOST, NOTICE_STUCK, renderNotice, Retry } from "./render/recover";
 import { InfoOverlay } from "./ui/InfoOverlay";
 import { overlayMode, useOverlayMode } from "./ui/overlayMode";
 import { LyricsOverlay } from "./lyrics/LyricsOverlay";
@@ -1695,6 +1696,9 @@ function App() {
     toastTimer.current = window.setTimeout(() => setToast(""), 2200);
   }, []);
 
+  // the render loop lost its picture and is getting it back (render/recover)
+  useEffect(() => renderNotice.on(showToast), [showToast]);
+
   // The capture thread falls back to the default loopback on its own when
   // a source keeps failing. Make that visible rather than silent.
   const fallbacksRef = useRef<number | null>(null);
@@ -2902,6 +2906,9 @@ function App() {
   );
 }
 
+/** A rebuilt renderer counts as working once it has run this long. */
+const HEALTHY_MS = 10_000;
+
 function startVisualizer(
   canvas: HTMLCanvasElement,
   mdCanvas: HTMLCanvasElement,
@@ -2965,7 +2972,9 @@ function startVisualizer(
   // 3D state (lazy)
   let viz3d: Viz3D | null = null;
   let viz3dLoading: Promise<void> | null = null;
-  let viz3dFailed = false;
+  // a renderer that fails is rebuilt after a pause, never given up on
+  const viz3dRetry = new Retry();
+  let viz3dBornAt = 0;
   let loadedModelSeq = 0;
   let loadedImageSeq = 0;
   let loadedMorphSeq = 0;
@@ -2973,7 +2982,7 @@ function startVisualizer(
 
   function ensure3D(): boolean {
     if (viz3d) return true;
-    if (viz3dFailed) return false;
+    if (!viz3dRetry.due()) return false;
     if (gl3dCanvas.clientWidth === 0 || gl3dCanvas.clientHeight === 0) {
       return false;
     }
@@ -2983,6 +2992,7 @@ function startVisualizer(
           if (!running) return;
           viz3d = new Viz3DClass(gl3dCanvas, sceneRef.current, flog);
           viz3d.setMilkdropCanvas(mdCanvas);
+          viz3dBornAt = performance.now();
           // debug hook: lets the debug HUD / devtools poke the live scene
           (window as unknown as Record<string, unknown>).__viz3d = viz3d;
           flog(
@@ -2990,8 +3000,9 @@ function startVisualizer(
           );
         })
         .catch((e) => {
-          viz3dFailed = true;
-          flog(`[3d] renderer init FAILED: ${e}`);
+          viz3dLoading = null;
+          if (viz3dRetry.failed()) renderNotice.say(NOTICE_STUCK);
+          flog(`[3d] renderer init FAILED: ${e} — trying again`);
         });
     }
     return false;
@@ -3024,9 +3035,22 @@ function startVisualizer(
       }
       viz3d.setScene(sceneRef.current);
       viz3d.render({ disp, wave, rms, beat, dt, t });
+      // "works" means it kept rendering for a while, not that it started
+      if (performance.now() - viz3dBornAt > HEALTHY_MS) viz3dRetry.ok();
     } catch (e) {
-      viz3dFailed = true;
-      flog(`[3d] render FAILED: ${e}`);
+      flog(`[3d] render FAILED: ${e} — rebuilding the renderer`);
+      try {
+        viz3d.dispose();
+      } catch {
+        // whatever broke it may break this too
+      }
+      viz3d = null;
+      viz3dLoading = null;
+      // model, image and morph set go into the new renderer again
+      loadedModelSeq = 0;
+      loadedImageSeq = 0;
+      loadedMorphSeq = 0;
+      if (viz3dRetry.failed()) renderNotice.say(NOTICE_STUCK);
     }
   }
 
@@ -3035,7 +3059,8 @@ function startVisualizer(
   let bcRuntimeLoading: Promise<void> | null = null;
   let bcRuntimeFailed = false;
   let bcAudioCtx: AudioContext | null = null;
-  let bcFailed = false;
+  const bcRetry = new Retry();
+  let bcBornAt = 0;
   let bcLoadedPreset = "";
   let bcLoadedOvVersion = -1;
   let bcEverLoaded = false;
@@ -3083,7 +3108,7 @@ function startVisualizer(
 
   function ensureButterchurn(): boolean {
     if (bc) return true;
-    if (bcFailed) return false;
+    if (!bcRetry.due()) return false;
     if (mdCanvas.clientWidth === 0 || mdCanvas.clientHeight === 0) {
       return false; // layout not ready yet — retry next frame
     }
@@ -3106,17 +3131,50 @@ function startVisualizer(
         width: mdCanvas.width,
         height: mdCanvas.height,
       });
+      bcBornAt = performance.now();
+      // debug hook, like __viz3d: devtools can reach the live visualizer
+      (window as unknown as Record<string, unknown>).__md = bc;
       flog(
         `[md] butterchurn init ok, ${PRESET_KEYS.length} presets, ` +
           `${mdCanvas.width}x${mdCanvas.height}`,
       );
       return true;
     } catch (e) {
-      bcFailed = true;
+      bc = null;
       if (bcAudioCtx) void bcAudioCtx.close();
       bcAudioCtx = null;
-      flog(`[md] butterchurn init FAILED: ${e}`);
+      if (bcRetry.failed()) renderNotice.say(NOTICE_STUCK);
+      flog(`[md] butterchurn init FAILED: ${e} — trying again`);
       return false;
+    }
+  }
+
+  /** The WebGL context under Butterchurn is gone (driver reset, standby).
+   *  Nothing throws then, the picture just stays black — so the visualizer
+   *  is thrown away and the next frame builds a new one, preset included. */
+  function dropButterchurn() {
+    const young = performance.now() - bcBornAt < HEALTHY_MS;
+    flog("[md] WebGL context lost — rebuilding butterchurn");
+    try {
+      bc?.loseGLContext();
+    } catch {
+      // already gone, that is the point
+    }
+    bc = null;
+    if (bcAudioCtx) void bcAudioCtx.close();
+    bcAudioCtx = null;
+    bcLoadedPreset = "";
+    bcLoadedOvVersion = -1;
+    bcEverLoaded = false;
+    bcHeld = false;
+    bcHardLoad = false;
+    // lost again right after a rebuild: the GPU is not back yet, slow down
+    if (young) {
+      if (bcRetry.failed()) renderNotice.say(NOTICE_STUCK);
+    } else {
+      bcRetry.ok();
+      bcRetry.pause();
+      renderNotice.say(NOTICE_LOST);
     }
   }
 
@@ -3153,6 +3211,10 @@ function startVisualizer(
 
   function renderMilkdrop() {
     if (!ensureButterchurn() || !bc) return;
+    if (contextLost(bc)) {
+      dropButterchurn();
+      return;
+    }
     if (mdCanvas.width === 0 || mdCanvas.height === 0) return;
 
     // Auto preset switching. The cooldown is a *minimum* wait, not the

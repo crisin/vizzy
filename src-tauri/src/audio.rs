@@ -591,17 +591,19 @@ fn capture_loop(
 
     wasapi::initialize_mta().ok()?;
 
-    let (mut client, buffer_duration_hns) = match spec {
+    // `following`: the stream sits on "the default device", which is a
+    // choice Windows may change under us (see `DefaultWatch`).
+    let (mut client, buffer_duration_hns, following) = match spec {
         SourceSpec::App { pid, name } => {
             eprintln!("[vizzy-audio] capturing app '{name}' (pid {pid})");
             // include_tree: also catch audio from child processes
-            (AudioClient::new_application_loopback_client(*pid, true)?, 0)
+            (AudioClient::new_application_loopback_client(*pid, true)?, 0, None)
         }
         SourceSpec::Loopback { device_id } => {
-            open_device_client(&Direction::Render, device_id.as_deref())?
+            open_device_client(Direction::Render, device_id.as_deref())?
         }
         SourceSpec::Input { device_id } => {
-            open_device_client(&Direction::Capture, device_id.as_deref())?
+            open_device_client(Direction::Capture, device_id.as_deref())?
         }
     };
 
@@ -645,6 +647,15 @@ fn capture_loop(
             return Ok(Some(next));
         }
 
+        // Headphones plugged in, another output picked in Windows: the old
+        // device is still there and delivers silence without any error.
+        // Open the same source again; it lands on the new default.
+        if following.as_ref().is_some_and(|w| w.moved()) {
+            eprintln!("[vizzy-audio] default device changed — following it");
+            let _ = client.stop_stream();
+            return Ok(Some(spec.clone()));
+        }
+
         // Timeout ⇒ silence (WASAPI loopback stops delivering packets when
         // nothing plays). Decay instead of freezing the picture.
         if event.wait_for_event(250).is_err() {
@@ -653,20 +664,47 @@ fn capture_loop(
     }
 }
 
+/// Notices when Windows' default device is no longer the one a stream was
+/// opened on. Asked from the capture loop, at most once a second.
+#[cfg(target_os = "windows")]
+struct DefaultWatch {
+    enumerator: wasapi::DeviceEnumerator,
+    direction: wasapi::Direction,
+    opened: String,
+    asked: std::cell::Cell<std::time::Instant>,
+}
+
+#[cfg(target_os = "windows")]
+impl DefaultWatch {
+    fn moved(&self) -> bool {
+        if self.asked.get().elapsed() < Duration::from_secs(1) {
+            return false;
+        }
+        self.asked.set(std::time::Instant::now());
+        // no default at all (everything unplugged) is not a reason to leave
+        // a stream that still runs; an error on it ends it anyway
+        match self.enumerator.get_default_device(&self.direction).and_then(|d| d.get_id()) {
+            Ok(id) => id != self.opened,
+            Err(_) => false,
+        }
+    }
+}
+
 /// Open an IAudioClient on a specific or default endpoint of the given
-/// direction. Returns the client plus the minimum device period to use as
-/// event-driven buffer duration.
+/// direction. Returns the client, the minimum device period to use as
+/// event-driven buffer duration, and — when it is the default device that
+/// was asked for — a watch on that choice.
 #[cfg(target_os = "windows")]
 fn open_device_client(
-    direction: &wasapi::Direction,
+    direction: wasapi::Direction,
     device_id: Option<&str>,
-) -> Result<(wasapi::AudioClient, i64), Box<dyn std::error::Error>> {
+) -> Result<(wasapi::AudioClient, i64, Option<DefaultWatch>), Box<dyn std::error::Error>> {
     use wasapi::DeviceEnumerator;
 
     let enumerator = DeviceEnumerator::new()?;
     let device = match device_id {
         Some(id) => enumerator.get_device(id)?,
-        None => enumerator.get_default_device(direction)?,
+        None => enumerator.get_default_device(&direction)?,
     };
     eprintln!(
         "[vizzy-audio] capturing {:?} endpoint: {}",
@@ -675,7 +713,17 @@ fn open_device_client(
     );
     let client = device.get_iaudioclient()?;
     let (_default_period, min_period) = client.get_device_period()?;
-    Ok((client, min_period))
+    let watch = match device_id {
+        // a device picked by hand stays, whatever Windows prefers
+        Some(_) => None,
+        None => device.get_id().ok().map(|opened| DefaultWatch {
+            enumerator,
+            direction,
+            opened,
+            asked: std::cell::Cell::new(std::time::Instant::now()),
+        }),
+    };
+    Ok((client, min_period, watch))
 }
 
 #[cfg(target_os = "macos")]

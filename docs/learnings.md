@@ -33,6 +33,18 @@ Short, dated notes on what surprised us. Newest first.
 - **Async results ask what is true now, not what was true at the start.**
   A bred child, a depth map and a morph set all arrived seconds or minutes
   later and took over the picture regardless of what had been chosen since.
+- **A lost WebGL context throws nothing.** Draw calls turn into no-ops and
+  the picture stays black, so a `try`/`catch` around `render` never sees
+  it. Ask `gl.isContextLost()` each frame (Butterchurn keeps its context on
+  an internal canvas as `viz.gl`), throw the visualizer away and build a new
+  one. `WEBGL_lose_context` lets you try that from devtools: `__md.gl`.
+- **"Failed" as a boolean is a decision for the whole evening.** `bcFailed`
+  and `viz3dFailed` were set once and never cleared. A retry with growing
+  pauses costs nothing and survives a GPU that is gone for ten seconds.
+- **A loopback stream on the old default device does not fail, it goes
+  quiet.** Plugging in headphones leaves the speakers in place, silent.
+  WASAPI only errors when the device disappears. Compare the default
+  device's id once a second while following the default.
 - **An independent read finds what the author cannot.** All of the above in
   the new code came from a reviewer that only got the diff, not the
   reasoning. The list of what is still open: `docs/review-2026-11-18.md`.

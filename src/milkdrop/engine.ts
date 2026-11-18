@@ -8,6 +8,7 @@
 // layering work needs two main instances.
 
 import type { BCVisualizer } from "butterchurn";
+import { contextLost, Retry } from "../render/recover";
 
 let sharedCtx: AudioContext | null = null;
 let bcModule: Promise<typeof import("butterchurn")["default"]> | null = null;
@@ -62,6 +63,10 @@ export class MilkdropEngine {
   /** last error (compile or render), for the caller to show */
   error = "";
   private shaderErrors: string[] = [];
+  /** the WebGL context went away; a new visualizer is on its way */
+  private lost = false;
+  private retry = new Retry();
+  private reviving = false;
 
   /**
    * Butterchurn never checks whether a preset's shaders compiled — a broken
@@ -102,6 +107,8 @@ export class MilkdropEngine {
       await this.loading;
       return true;
     } catch (e) {
+      // not kept: the next call may find a GPU that is back
+      this.loading = null;
       this.error = String(e);
       return false;
     }
@@ -154,7 +161,20 @@ export class MilkdropEngine {
 
   /** Renders one frame. Returns false when the preset trapped. */
   render(timeByte: Uint8Array, elapsed: number): boolean {
+    if (this.lost) {
+      this.revive();
+      return true;
+    }
     if (!this.viz || this.held) return true;
+    if (contextLost(this.viz)) {
+      // driver reset, standby: nothing throws, the picture just stays black
+      this.viz = null;
+      this.loading = null;
+      this.lost = true;
+      this.retry.ok();
+      this.retry.pause();
+      return true;
+    }
     try {
       this.viz.render({
         audioLevels: {
@@ -177,7 +197,22 @@ export class MilkdropEngine {
     }
   }
 
+  /** A new visualizer with the preset that was running, tried again after
+   *  growing pauses for as long as the GPU says no. */
+  private revive() {
+    if (this.reviving || !this.retry.due() || !this.lastPreset) return;
+    this.reviving = true;
+    this.retry.failed();
+    void this.load(this.loadedKey, this.lastPreset, 0).then((ok) => {
+      this.reviving = false;
+      if (!ok) return;
+      this.lost = false;
+      this.retry.ok();
+    });
+  }
+
   destroy() {
+    this.lost = false;
     this.loadSeq++;
     // free the GPU context now rather than whenever GC gets to it
     try {
