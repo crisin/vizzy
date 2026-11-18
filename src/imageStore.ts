@@ -3,6 +3,7 @@
 // together — a depth map belongs to exactly one framing of one picture.
 
 import { IMAGE_STORE, withStore as withNamedStore } from "./idb";
+import { clearMeta, dropMeta, listMeta, noteMeta } from "./libMeta";
 
 export type ImageRecord = {
   id?: number;
@@ -27,6 +28,18 @@ export type ImageMeta = {
   thumb?: string;
 };
 
+/** What the list shows of a record (kept in libMeta, so a list reads no bytes). */
+function toMeta(r: ImageRecord): ImageMeta {
+  return { id: r.id!, name: r.name, size: r.size, hasDepth: r.depth != null, thumb: r.thumb };
+}
+
+/** Writes a record and refreshes its line in the list. */
+async function put(record: ImageRecord): Promise<IDBValidKey> {
+  const key = await withStore<IDBValidKey>("readwrite", (s) => s.put(record));
+  await noteMeta(IMAGE_STORE, key as number, toMeta({ ...record, id: key as number }));
+  return key;
+}
+
 function withStore<T>(
   mode: IDBTransactionMode,
   fn: (store: IDBObjectStore) => IDBRequest,
@@ -46,22 +59,11 @@ export function addImage(
     size: image.byteLength,
     addedAt: Date.now(),
   };
-  return withStore<IDBValidKey>("readwrite", (s) => s.add(record)).then(
-    (key) => key as number,
-  );
+  return put(record).then((key) => key as number);
 }
 
 export function listImages(): Promise<ImageMeta[]> {
-  return withStore<ImageRecord[]>("readonly", (s) => s.getAll()).then(
-    (records) =>
-      records.map((r) => ({
-        id: r.id!,
-        name: r.name,
-        size: r.size,
-        hasDepth: r.depth != null,
-        thumb: r.thumb,
-      })),
-  );
+  return listMeta<ImageRecord, ImageMeta>(IMAGE_STORE, toMeta);
 }
 
 export function getImage(id: number): Promise<ImageRecord | undefined> {
@@ -79,7 +81,7 @@ export async function setImageDepth(
   record.depth = depth;
   record.depthType = depthType;
   record.size = record.image.byteLength + depth.byteLength;
-  await withStore<IDBValidKey>("readwrite", (s) => s.put(record));
+  await put(record);
   return record;
 }
 
@@ -90,18 +92,22 @@ export async function updateImageThumb(
   const record = await getImage(id);
   if (!record) return;
   record.thumb = thumb;
-  await withStore<IDBValidKey>("readwrite", (s) => s.put(record));
+  await put(record);
 }
 
-export function deleteImage(id: number): Promise<undefined> {
-  return withStore<undefined>("readwrite", (s) => s.delete(id));
+export async function deleteImage(id: number): Promise<undefined> {
+  await withStore<undefined>("readwrite", (s) => s.delete(id));
+  await dropMeta(IMAGE_STORE, id);
+  return undefined;
 }
 
 /** Puts a deleted record back under its old id (undo). */
 export function restoreImage(record: ImageRecord): Promise<IDBValidKey> {
-  return withStore<IDBValidKey>("readwrite", (s) => s.put(record));
+  return put(record);
 }
 
-export function clearAllImages(): Promise<undefined> {
-  return withStore<undefined>("readwrite", (s) => s.clear());
+export async function clearAllImages(): Promise<undefined> {
+  await withStore<undefined>("readwrite", (s) => s.clear());
+  await clearMeta(IMAGE_STORE);
+  return undefined;
 }
