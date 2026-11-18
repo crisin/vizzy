@@ -2,6 +2,29 @@
 
 Short, dated notes on what surprised us. Newest first.
 
+## 2026-11-18 — Review of the whole code base
+
+- **End-to-end tests only cover the loop they drive.** The tempo tests fed
+  the analyzer sample by sample and published after each; the Windows
+  capture loop published once per packet and reset the hop counter. With
+  480-frame packets that is a frame every 960 samples (98 instead of 184 in
+  two seconds) while everything downstream counts time in hops of 512. The
+  loop now calls the same `feed` the test does, and a test runs six packet
+  sizes. Not measured: what packets the real devices deliver.
+- **A name filter is not a secret store.** `store::resolve` kept paths
+  inside the data directory, but `spotify.json` lives there too — and
+  `./x.json` or a trailing dot went through the check. Names are now
+  validated per segment, and the token files are refused by name.
+- **"Reset on success" hides crash loops.** The restart counter went back to
+  zero the moment the server answered, so one that died on its first real
+  request reloaded 1.6 GB forever. Success is "stayed up for a minute".
+- **A fallback needs a way back.** One failed start put Whisper on the CPU
+  for the rest of the session, with no button. Fall back on the second
+  failure, forgive on every stop, and offer the retry next to the warning.
+- **An independent read finds what the author cannot.** All of the above in
+  the new code came from a reviewer that only got the diff, not the
+  reasoning. The list of what is still open: `docs/review-2026-11-18.md`.
+
 ## 2026-11-18 — Whisper built in
 
 - **Vulkan is as fast as CUDA here.** whisper.cpp v1.9.5 with Vulkan on the

@@ -928,6 +928,8 @@ async fn run(app: tauri::AppHandle, me: Shared) {
                     continue;
                 }
             }
+        } else {
+            waiting = false;
         }
         // the transcript log: session start, song changes, knob changes
         let lv = cfg.log;
@@ -1121,14 +1123,20 @@ pub fn lyrics_config(me: tauri::State<'_, Shared>) -> Config {
 #[tauri::command]
 pub fn lyrics_configure(mut cfg: Config, me: tauri::State<'_, Shared>) -> Result<Config, String> {
     cfg.tuning = cfg.tuning.sane();
-    TAP.set(cfg.enabled);
     if let Some(path) = me.path.lock().unwrap().as_ref() {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        std::fs::write(path, serde_json::to_string_pretty(&cfg).unwrap()).map_err(|e| e.to_string())?;
+        // temp file, then rename: a crash mid-write must not leave half a
+        // file, which the next start would replace with defaults
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(&cfg).unwrap())
+            .and_then(|_| std::fs::rename(&tmp, path))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
     }
+    // the tap only once the worker knows too: it would fill up otherwise
     *me.cfg.lock().unwrap() = cfg.clone();
+    TAP.set(cfg.enabled);
     Ok(cfg)
 }
 

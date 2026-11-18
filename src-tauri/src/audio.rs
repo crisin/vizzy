@@ -260,6 +260,14 @@ impl Analyzer {
         }
     }
 
+    /// One stereo sample, and a frame whenever a hop is full. What the
+    /// capture loops call: per sample, so the hop is `HOP` samples however
+    /// large the device's packets are.
+    fn feed(&mut self, left: f32, right: f32, shared: &SharedAnalysis) {
+        self.push(left, right);
+        self.maybe_publish(shared);
+    }
+
     fn maybe_publish(&mut self, shared: &SharedAnalysis) {
         if self.since_hop < HOP || self.ring.len() < FFT_SIZE {
             return;
@@ -372,7 +380,7 @@ impl Analyzer {
         };
 
         self.published += 1;
-        if cfg!(not(test)) && self.published % 470 == 0 {
+        if cfg!(not(test)) && self.published.is_multiple_of(470) {
             // ~every 5 s at 94 frames/s
             eprintln!(
                 "[vizzy-audio] frames={} rms={rms:.4} peak={peak:.4} beats={} bpm={:.1} conf={:.2} grid={:.2} voice={:.2}{} pitch={:.0} centre={:.2}",
@@ -612,7 +620,9 @@ fn capture_loop(
 
     client.start_stream()?;
     loop {
-        if capture.get_next_packet_size()?.unwrap_or(0) > 0 {
+        // every packet that is waiting, not one per wakeup: after a stall
+        // the backlog would otherwise stay, and the picture lag the music
+        while capture.get_next_packet_size()?.unwrap_or(0) > 0 {
             capture.read_from_device_to_deque(&mut bytes)?;
         }
 
@@ -626,9 +636,8 @@ fn capture_loop(
                 *byte = bytes.pop_front().unwrap();
             }
             let right = f32::from_le_bytes(b);
-            analyzer.push(left, right);
+            analyzer.feed(left, right, shared);
         }
-        analyzer.maybe_publish(shared);
 
         // Source switch requested from the frontend?
         if let Ok(next) = rx.try_recv() {
@@ -664,7 +673,7 @@ fn open_device_client(
         direction,
         device.get_friendlyname().unwrap_or_else(|_| "<unknown>".into())
     );
-    let mut client = device.get_iaudioclient()?;
+    let client = device.get_iaudioclient()?;
     let (_default_period, min_period) = client.get_device_period()?;
     Ok((client, min_period))
 }
@@ -883,6 +892,27 @@ mod pipeline_tests {
     /// the confidence stuck near 0.1 as a result. Every earlier test fed the
     /// grid the *true* tempo and so never saw it. This one goes through the
     /// whole analyzer, audio in, grid out.
+    /// The capture loops hand over whole packets (480 frames on a usual
+    /// Windows device). The hop must not depend on their size: publishing
+    /// once per packet and starting the count again gave a frame every 960
+    /// samples, while everything downstream counts time in hops of 512.
+    #[test]
+    fn a_frame_every_hop_whatever_the_packet_size() {
+        for packet in [1usize, 128, 441, 480, 1056, 4096] {
+            let shared: SharedAnalysis = Arc::new(Mutex::new(empty_frame()));
+            let params: SharedParams = Arc::new(Mutex::new(AnalysisParams::default()));
+            let mut a = Analyzer::new(params, 48000);
+            for p in vec![0.1f32; 48000 * 2].chunks(packet) {
+                for &s in p {
+                    a.feed(s, s, &shared);
+                }
+            }
+            // the first frame needs a full FFT window; from there one per hop
+            let expected = ((48000 * 2 - FFT_SIZE) / HOP + 1) as u64;
+            assert_eq!(a.published as u64, expected, "packets of {packet}");
+        }
+    }
+
     #[test]
     fn grid_holds_the_beat_end_to_end() {
         for groove in [Groove::FourFloor, Groove::Syncopated, Groove::Break] {

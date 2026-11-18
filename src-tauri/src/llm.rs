@@ -63,7 +63,15 @@ pub async fn llm_chat(
         .await
         .map_err(|e| format!("Server nicht erreichbar: {e}"))?;
     let status = res.status();
-    let v: serde_json::Value = res.json().await.map_err(|e| e.to_string())?;
+    let text = res.text().await.map_err(|e| e.to_string())?;
+    // a proxy's HTML error page is no JSON: the status says more than the parser
+    let v: serde_json::Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(_) if !status.is_success() => {
+            return Err(format!("Server antwortet {status}: {}", text.chars().take(200).collect::<String>()));
+        }
+        Err(e) => return Err(format!("Antwort des Servers unlesbar: {e}")),
+    };
     if !status.is_success() {
         return Err(format!("Server antwortet {status}: {}", v["error"]));
     }

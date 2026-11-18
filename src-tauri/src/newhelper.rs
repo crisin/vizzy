@@ -206,14 +206,25 @@ pub fn newhelper_status(nh: tauri::State<'_, Shared>) -> Status {
     nh.status()
 }
 
-/// `token: None` keeps the stored one (changing only the URL).
+/// Scheme, host and port of a base URL — what a token belongs to.
+fn origin(base: &str) -> Option<String> {
+    let u = url::Url::parse(base).ok()?;
+    Some(format!("{}://{}:{}", u.scheme(), u.host_str()?, u.port_or_known_default()?))
+}
+
+/// `token: None` keeps the stored one (changing only the path) — unless the
+/// URL now points at another server.
 #[tauri::command]
 pub fn newhelper_configure(base_url: String, token: Option<String>, nh: tauri::State<'_, Shared>) -> Status {
     {
         let mut s = nh.saved.lock().unwrap();
+        let moved = origin(&s.base_url) != origin(base_url.trim());
         s.base_url = base_url.trim().to_string();
-        if let Some(t) = token {
-            s.token = t.trim().to_string();
+        match token {
+            Some(t) => s.token = t.trim().to_string(),
+            // the token was made for the old server; it does not go to another
+            None if moved => s.token.clear(),
+            None => {}
         }
     }
     nh.cache.lock().unwrap().clear();
@@ -332,6 +343,15 @@ mod tests {
         let err = client(&base, "nh_test").post("/integrations/vizzy/takes", &body).await.unwrap_err();
         h.join().unwrap();
         assert!(err.contains("noch keine Aufnahmen"), "{err}");
+    }
+
+    #[test]
+    fn a_token_belongs_to_one_server() {
+        assert_eq!(origin("https://lh.example/api"), origin("https://lh.example"));
+        assert_eq!(origin("http://localhost:3001/"), origin("http://localhost:3001"));
+        assert_ne!(origin("https://lh.example"), origin("https://evil.example"));
+        assert_ne!(origin("https://lh.example"), origin("http://lh.example"));
+        assert_ne!(origin("http://localhost:3001"), origin("http://localhost:3002"));
     }
 
     #[test]

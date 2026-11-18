@@ -2,7 +2,7 @@
 // Lyrics tab places them in its sections; the "Aktuell" tab shows the same
 // ones next to the news they belong to — one implementation per switch.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { keyLabel } from "../keys";
 import { useNewHelper } from "../regie/newHelper";
 import { DEFAULT_CONFIG, PRESETS, lyrics, presetOf, useLyrics, type LyricsConfig } from "./store";
@@ -70,6 +70,8 @@ function Whisper() {
 function WhisperBuiltin({ inferMs }: { inferMs: number }) {
   const { cfg } = useLyrics();
   const w = useWhisperLocal();
+  // the control is shown in several places at once; each needs its own group
+  const radioName = useId();
   if (w.state === "unsupported") {
     return (
       <p className="set-note">
@@ -89,7 +91,7 @@ function WhisperBuiltin({ inferMs }: { inferMs: number }) {
             <label key={m.id} className={`lyr-model ${m.id === chosen?.id ? "active" : ""}`}>
               <input
                 type="radio"
-                name="lyr-model"
+                name={radioName}
                 checked={m.id === chosen?.id}
                 onChange={() => lyrics.configure({ localModel: m.id })}
               />
@@ -139,7 +141,10 @@ function WhisperBuiltin({ inferMs }: { inferMs: number }) {
           {w.backend === "Prozessor" && (
             <span className="lyr-test bad">
               Whisper hat keine passende Grafikkarte gefunden und rechnet auf dem Prozessor. Dafür ist es zu langsam —
-              der Text kommt viele Sekunden zu spät.
+              der Text kommt viele Sekunden zu spät.{" "}
+              <button type="button" className="mode-btn" onClick={() => whisperLocal.retry()}>
+                Noch einmal mit Grafikkarte versuchen
+              </button>
             </span>
           )}
         </>
@@ -172,6 +177,7 @@ function WhisperCustom() {
       className="lyr-form"
       onSubmit={(e) => {
         e.preventDefault();
+        if (!url.trim()) return;
         lyrics.configure({ url: url.trim() });
         runTest();
       }}
@@ -181,11 +187,12 @@ function WhisperCustom() {
           className="lyr-input"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
-          onBlur={() => url.trim() !== cfg.url && lyrics.configure({ url: url.trim() })}
+          onBlur={() => url.trim() && url.trim() !== cfg.url && lyrics.configure({ url: url.trim() })}
+          placeholder="http://127.0.0.1:8178"
           spellCheck={false}
           aria-label="Adresse des Whisper-Servers"
         />
-        <button type="submit" className="mode-btn" disabled={test?.busy}>
+        <button type="submit" className="mode-btn" disabled={test?.busy || !url.trim()}>
           Testen
         </button>
       </div>

@@ -25,8 +25,15 @@ use tauri::{Emitter, Manager};
 
 const DIR: &str = "whisper";
 const LOG: &str = "server.log";
-/// the worker asks every step; this long without a wish means "not wanted"
-const WISH_TTL: Duration = Duration::from_secs(3);
+/// the worker asks every step (at most every 5 s, `Tuning::sane`); this long
+/// without a wish means "not wanted"
+const WISH_TTL: Duration = Duration::from_secs(12);
+/// a server that stayed up this long counts as working: its earlier deaths
+/// are forgotten. Not at "ready" — a server that dies on its first request
+/// would otherwise reload the model forever
+const STABLE_AFTER: Duration = Duration::from_secs(60);
+/// the server writes about a kilobyte per request; an evening is tens of MB
+const LOG_MAX: u64 = 4 << 20;
 /// how long the server stays after the last wish (switching lyrics off and
 /// on again should not reload the model)
 const IDLE_STOP: Duration = Duration::from_secs(60);
@@ -159,6 +166,7 @@ struct Running {
     model: &'static str,
     since: Instant,
     ready: bool,
+    ready_at: Option<Instant>,
     no_gpu: bool,
 }
 
@@ -169,7 +177,10 @@ struct Inner {
     /// starts that ended badly in a row
     restarts: u32,
     next_try: Instant,
-    /// a start with the GPU died: stay on the CPU until something changes
+    /// starts in a row that died before the server ever answered
+    early_deaths: u32,
+    /// two such starts with the GPU: stay on the CPU until something changes
+    /// (a stop, a retry, a new setup)
     no_gpu: bool,
     failed: Option<String>,
     backend: Option<String>,
@@ -194,6 +205,7 @@ pub fn new() -> Shared {
             wish: None,
             restarts: 0,
             next_try: Instant::now(),
+            early_deaths: 0,
             no_gpu: false,
             failed: None,
             backend: None,
@@ -279,6 +291,25 @@ fn tie_to_us(child: &Child) {
 #[cfg(not(windows))]
 fn tie_to_us(_child: &Child) {}
 
+impl Inner {
+    /// A clean slate: whatever went wrong before gets another chance, with
+    /// the GPU.
+    fn forgive(&mut self) {
+        self.failed = None;
+        self.restarts = 0;
+        self.early_deaths = 0;
+        self.no_gpu = false;
+        self.next_try = Instant::now();
+    }
+
+    fn stop(&mut self) -> bool {
+        let Some(mut r) = self.run.take() else { return false };
+        let _ = r.child.kill();
+        let _ = r.child.wait();
+        true
+    }
+}
+
 impl Local {
     fn dir(&self) -> Option<PathBuf> {
         self.dir.lock().unwrap().clone()
@@ -291,10 +322,7 @@ impl Local {
         let fresh = g.wish.is_none_or(|(_, at)| at.elapsed() > WISH_TTL);
         // switched off and on again: a new chance after a failure
         if fresh && g.failed.is_some() {
-            g.failed = None;
-            g.restarts = 0;
-            g.no_gpu = false;
-            g.next_try = Instant::now();
+            g.forgive();
         }
         g.wish = Some((model(model_id).id, Instant::now()));
     }
@@ -308,10 +336,7 @@ impl Local {
     /// vizzy ends: so does the server (on Windows the job object would do it
     /// too; this is the polite way and the only one elsewhere).
     pub fn shutdown(&self) {
-        if let Some(mut r) = self.inner.lock().unwrap().run.take() {
-            let _ = r.child.kill();
-            let _ = r.child.wait();
-        }
+        self.inner.lock().unwrap().stop();
     }
 
     fn status(&self, g: &Inner) -> Status {
@@ -352,7 +377,8 @@ impl Local {
         let st = self.status(&g);
         if g.sent.as_ref() != Some(&st) {
             g.sent = Some(st.clone());
-            drop(g);
+            // still under the lock: the supervisor and a download both
+            // publish, and an older status must not arrive last
             let _ = app.emit("whisper-local", st);
         }
     }
@@ -360,7 +386,10 @@ impl Local {
     fn spawn_server(&self, dir: &Path, m: &'static Model, no_gpu: bool) -> Result<Running, String> {
         let program = PROGRAM.as_ref().ok_or("kein Programm für diese Plattform")?;
         let port = free_port().ok_or("kein freier Port")?;
-        let out = std::fs::File::create(dir.join(LOG)).map_err(|e| format!("{LOG}: {e}"))?;
+        // emptied, then opened for appending: `step` can cut it later and
+        // the server keeps writing at the new end
+        std::fs::File::create(dir.join(LOG)).map_err(|e| format!("{LOG}: {e}"))?;
+        let out = std::fs::OpenOptions::new().append(true).open(dir.join(LOG)).map_err(|e| format!("{LOG}: {e}"))?;
         let err = out.try_clone().map_err(|e| e.to_string())?;
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get() / 2).clamp(2, 8);
         let mut cmd = Command::new(dir.join(program.file));
@@ -380,7 +409,7 @@ impl Local {
         }
         let child = cmd.spawn().map_err(|e| format!("Whisper lässt sich nicht starten: {e}"))?;
         tie_to_us(&child);
-        Ok(Running { child, port, model: m.id, since: Instant::now(), ready: false, no_gpu })
+        Ok(Running { child, port, model: m.id, since: Instant::now(), ready: false, ready_at: None, no_gpu })
     }
 
     /// One round of the supervisor: is the server what the worker wants?
@@ -402,9 +431,16 @@ impl Local {
                 g.restarts += 1;
                 let why = last_log_line(&dir);
                 log(app, format!("server ended ({code}), start {} of {MAX_RESTARTS}: {why}", g.restarts));
-                if !was_ready && !was_no_gpu {
-                    // it never got as far as answering: try without the GPU
-                    g.no_gpu = true;
+                if was_ready {
+                    g.early_deaths = 0;
+                } else {
+                    // it never got as far as answering. Once can be anything
+                    // (the port was taken in the meantime); twice with the
+                    // GPU: try without
+                    g.early_deaths += 1;
+                    if g.early_deaths >= 2 && !was_no_gpu {
+                        g.no_gpu = true;
+                    }
                 }
                 if g.restarts >= MAX_RESTARTS {
                     g.failed = Some(if why.is_empty() { format!("Whisper beendet sich sofort wieder ({code})") } else { why });
@@ -414,15 +450,25 @@ impl Local {
 
             // the wrong model, or nobody wants it any more
             let stop = match (&g.run, wish) {
-                (Some(r), Some(id)) => r.model != id,
+                // another model — but only once it is downloaded: picking one
+                // to see what it costs must not end the lyrics
+                (Some(r), Some(id)) => r.model != id && installed(&dir, &model(id).artifact),
                 (Some(_), None) => idle,
                 _ => false,
             };
-            if stop {
-                if let Some(mut r) = g.run.take() {
-                    let _ = r.child.kill();
-                    let _ = r.child.wait();
-                    log(app, "server stopped".into());
+            if stop && g.stop() {
+                g.forgive();
+                log(app, "server stopped".into());
+            }
+
+            // up for a while: it works, earlier deaths no longer count
+            if g.run.as_ref().is_some_and(|r| r.ready_at.is_some_and(|t| t.elapsed() > STABLE_AFTER)) {
+                g.restarts = 0;
+                g.early_deaths = 0;
+            }
+            if g.run.as_ref().is_some_and(|r| r.ready) && std::fs::metadata(dir.join(LOG)).is_ok_and(|m| m.len() > LOG_MAX) {
+                if let Ok(f) = std::fs::OpenOptions::new().write(true).open(dir.join(LOG)) {
+                    let _ = f.set_len(0);
                 }
             }
 
@@ -470,15 +516,31 @@ impl Local {
                 let mut g = self.inner.lock().unwrap();
                 if let Some(r) = g.run.as_mut().filter(|r| r.port == port) {
                     r.ready = true;
+                    r.ready_at = Some(Instant::now());
                     let (took, no_gpu) = (r.since.elapsed(), r.no_gpu);
                     let backend = backend_from_log(&text, no_gpu);
                     log(app, format!("ready after {:.1} s, {backend}", took.as_secs_f32()));
                     g.backend = Some(backend);
-                    g.restarts = 0;
                 }
             }
         }
         self.publish(app);
+    }
+}
+
+/// Waits for `fut`, unless "Abbrechen" comes first — also while a stalled
+/// connection would keep us waiting for its timeout.
+async fn or_cancel<T>(cancel: &AtomicBool, fut: impl std::future::Future<Output = T>) -> Result<T, String> {
+    tokio::pin!(fut);
+    loop {
+        tokio::select! {
+            v = &mut fut => return Ok(v),
+            _ = tokio::time::sleep(Duration::from_millis(200)) => {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("abgebrochen".into());
+                }
+            }
+        }
     }
 }
 
@@ -521,7 +583,7 @@ async fn fetch(http: &reqwest::Client, dir: &Path, a: &Artifact, cancel: &Atomic
         if have > 0 {
             req = req.header(reqwest::header::RANGE, format!("bytes={have}-"));
         }
-        let mut res = req.send().await.map_err(|e| format!("Download nicht möglich: {e}"))?;
+        let mut res = or_cancel(cancel, req.send()).await?.map_err(|e| format!("Download nicht möglich: {e}"))?;
         let status = res.status();
         if !status.is_success() {
             return Err(format!("Download nicht möglich: der Server antwortet {status}"));
@@ -543,7 +605,7 @@ async fn fetch(http: &reqwest::Client, dir: &Path, a: &Artifact, cancel: &Atomic
             if cancel.load(Ordering::Relaxed) {
                 return Err("abgebrochen".into());
             }
-            let chunk = res.chunk().await.map_err(|e| format!("Download unterbrochen: {e}"))?;
+            let chunk = or_cancel(cancel, res.chunk()).await?.map_err(|e| format!("Download unterbrochen: {e}"))?;
             let Some(chunk) = chunk else { break };
             file.write_all(&chunk).map_err(io)?;
             hasher.update(&chunk);
@@ -633,9 +695,7 @@ pub fn whisper_local_setup(model_id: String, app: tauri::AppHandle, me: tauri::S
         match result {
             Ok(()) => {
                 // a fresh start for whatever failed before
-                g.failed = None;
-                g.restarts = 0;
-                g.next_try = Instant::now();
+                g.forgive();
             }
             Err(e) => {
                 log(&app, e.clone());
@@ -663,34 +723,31 @@ pub fn whisper_local_cancel(me: tauri::State<'_, Shared>) {
 pub fn whisper_local_remove(model_id: String, app: tauri::AppHandle, me: tauri::State<'_, Shared>) -> Result<(), String> {
     let dir = me.dir().ok_or("kein Datenordner")?;
     let m = model(&model_id);
-    {
-        let mut g = me.inner.lock().unwrap();
-        if g.run.as_ref().is_some_and(|r| r.model == m.id) {
-            if let Some(mut r) = g.run.take() {
-                let _ = r.child.kill();
-                let _ = r.child.wait();
-            }
-        }
+    // under the lock until the files are gone: the supervisor must not
+    // start the server on this model again in between
+    let mut g = me.inner.lock().unwrap();
+    if g.run.as_ref().is_some_and(|r| r.model == m.id) {
+        g.stop();
     }
     for f in [m.artifact.file.to_string(), format!("{}.part", m.artifact.file)] {
         match std::fs::remove_file(dir.join(&f)) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("{f}: {e}")),
+            Err(e) => return Err(format!("{f} lässt sich nicht löschen: {e}")),
         }
     }
+    drop(g);
     me.publish(&app);
     Ok(())
 }
 
-/// After "failed": try again from the start.
+/// "Noch einmal versuchen": after "failed", or when the server fell back
+/// to the CPU — from the start, with the GPU.
 #[tauri::command]
 pub fn whisper_local_retry(me: tauri::State<'_, Shared>) {
     let mut g = me.inner.lock().unwrap();
-    g.failed = None;
-    g.restarts = 0;
-    g.no_gpu = false;
-    g.next_try = Instant::now();
+    g.stop();
+    g.forgive();
 }
 
 #[cfg(test)]

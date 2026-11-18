@@ -80,6 +80,14 @@ class WhisperLocalStore {
   constructor() {
     if (!inTauri) return;
     void listen<WhisperLocalStatus>("whisper-local", (e) => this.set(e.payload));
+    // closing vizzy inside the undo window: "entfernt" was said, so remove
+    window.addEventListener("pagehide", () => {
+      for (const [id, timer] of this.leaving) {
+        window.clearTimeout(timer);
+        void invoke("whisper_local_remove", { modelId: id }).catch(() => {});
+      }
+      this.leaving.clear();
+    });
     void invoke<WhisperLocalStatus>("whisper_local_status")
       .then((s) => this.set(s))
       .catch(() => {});
@@ -116,6 +124,18 @@ class WhisperLocalStore {
 
   /** Downloads what is missing; progress arrives with the status. */
   setup(modelId: string) {
+    // on its way out (the undo is still running): it stays instead
+    const leaving = this.leaving.get(modelId);
+    if (leaving !== undefined) {
+      window.clearTimeout(leaving);
+      this.leaving.delete(modelId);
+      if (inTauri) {
+        void invoke<WhisperLocalStatus>("whisper_local_status")
+          .then((s) => this.set(s))
+          .catch(() => {});
+        return;
+      }
+    }
     if (!inTauri) {
       this.demoSetup(modelId);
       return;
