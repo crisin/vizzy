@@ -68,6 +68,17 @@ Short, dated notes on what surprised us. Newest first.
   so its "Rückgängig" would bring back nothing. Each entry expires on its
   own; the stack takes `now` as an argument, which is what makes it
   testable in plain Node (`src/ui/undo.test.ts`).
+- **Time as `f32` runs out after a day.** 24 bits: 7.8 ms per step after
+  18 hours, more than a hop after 36. Widening every time variable to
+  `f64` touches the whole grid code; letting the clock start over every
+  ten minutes and moving the four kept points in time with it
+  (`Phrasing::rebase`) touches four lines and is easy to prove equal.
+- **`RandomState` is not a random number generator.** The bridge token was
+  the clock hashed with a per-process seed. Secrets come from `getrandom`.
+- **Read what you need to decide, decide, then read the rest.** The bridge
+  read up to 8 MB of body before looking at the token. Split out as
+  `read_request` over any `BufRead`, the order is testable with a `Cursor`
+  — no socket and no app needed.
 - **An independent read finds what the author cannot.** All of the above in
   the new code came from a reviewer that only got the diff, not the
   reasoning. The list of what is still open: `docs/review-2026-11-18.md`.

@@ -186,6 +186,37 @@ pub fn spawn_capture(
         .expect("failed to spawn audio thread");
 }
 
+/// Analysis time in seconds, as `f32`, that stays exact over a long night.
+///
+/// Counting hops since the start gives a number that keeps growing, and an
+/// `f32` has 24 bits: after 18 hours one step is 7.8 ms, after 36 hours it
+/// is larger than a hop (10.7 ms) and the beat grid can no longer be placed
+/// between two frames. So the clock starts over every ten minutes and says
+/// by how much it went back; whoever keeps points in time moves them by the
+/// same amount (`Phrasing::rebase`). Differences stay what they were.
+#[derive(Default)]
+struct HopClock {
+    hops: u32,
+}
+
+impl HopClock {
+    /// Hops between two restarts: ten minutes at 48 kHz.
+    const SPAN: u32 = 56_250;
+
+    /// The time of this hop, and how far the clock just went back, if it did.
+    fn tick(&mut self, hop_s: f32) -> (f32, Option<f32>) {
+        let mut shift = None;
+        // never back to zero: the grid looks a few seconds into the past
+        if self.hops >= 2 * Self::SPAN {
+            self.hops -= Self::SPAN;
+            shift = Some(Self::SPAN as f32 * hop_s);
+        }
+        let now = self.hops as f32 * hop_s;
+        self.hops += 1;
+        (now, shift)
+    }
+}
+
 struct Analyzer {
     fft: Arc<dyn realfft::RealToComplex<f32>>,
     window: Vec<f32>,
@@ -210,6 +241,7 @@ struct Analyzer {
     bpm_conf: f32,
     phrasing: crate::phrasing::Phrasing,
     published: u64,
+    clock: HopClock,
     /// samples waiting to go to the lyrics tap (see `crate::lyrics::Tap`)
     tap_block: Vec<f32>,
     voice: crate::voice::Voice,
@@ -264,6 +296,7 @@ impl Analyzer {
             bpm_conf: 0.0,
             phrasing: crate::phrasing::Phrasing::new(NUM_BANDS),
             published: 0,
+            clock: HopClock::default(),
             tap_block: Vec::with_capacity(sample_rate / 50),
             voice: crate::voice::Voice::new(sample_rate, HOP as f32 / sample_rate as f32),
         }
@@ -372,8 +405,11 @@ impl Analyzer {
 
         let sigma = self.params.lock().map(|p| p.beat_sigma).unwrap_or(1.5);
         self.hops_since_beat += 1;
-        let now_s = self.published as f32 * HOP as f32 / self.sample_rate as f32;
         let hop_s = HOP as f32 / self.sample_rate as f32;
+        let (now_s, shift) = self.clock.tick(hop_s);
+        if let Some(by) = shift {
+            self.phrasing.rebase(by);
+        }
         // Tempo and beat position come from the envelope as a whole, a few
         // times a second; the grid follows them.
         if let Some(e) = self.tempo.push(flux, kick_flux) {
@@ -967,6 +1003,30 @@ mod pipeline_tests {
     /// the confidence stuck near 0.1 as a result. Every earlier test fed the
     /// grid the *true* tempo and so never saw it. This one goes through the
     /// whole analyzer, audio in, grid out.
+    /// Two days of hops: the time stays small enough for `f32` to tell two
+    /// hops apart by a wide margin, and nothing is lost on the way — what
+    /// the clock went back by plus what it shows is the time that passed.
+    #[test]
+    fn the_clock_stays_exact_for_days() {
+        let hop_s = HOP as f32 / 48000.0;
+        let mut c = HopClock::default();
+        let mut back = 0.0f64;
+        let mut prev = -hop_s;
+        let hops = 48 * 3600 * 48000 / HOP;
+        for n in 0..hops {
+            let (now, shift) = c.tick(hop_s);
+            if let Some(by) = shift {
+                back += by as f64;
+                prev -= by;
+            }
+            assert!(now < 1300.0, "hop {n}: {now}");
+            assert!(((now - prev) - hop_s).abs() < 2e-4, "hop {n}: step {}", now - prev);
+            prev = now;
+        }
+        let passed = (hops - 1) as f64 * HOP as f64 / 48000.0;
+        assert!((back + prev as f64 - passed).abs() < 0.5, "{} vs {passed}", back + prev as f64);
+    }
+
     #[test]
     fn a_panic_is_one_failed_run_not_the_end() {
         let r: Result<(), _> = guarded(|| panic!("index out of bounds"));

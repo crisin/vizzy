@@ -145,6 +145,15 @@ impl Phrasing {
         }
     }
 
+    /// The clock went back by `by` seconds (`audio::HopClock`): every point
+    /// in time kept here goes with it, so nothing notices.
+    pub fn rebase(&mut self, by: f32) {
+        self.next_beat -= by;
+        self.last_onset -= by;
+        self.last_tempo -= by;
+        self.last_section -= by;
+    }
+
     /// Feed a tempo estimate: `period` in seconds per beat, `beat_age` how
     /// long before `t` the most recent beat fell. This is what steers the
     /// grid; onsets only judge how well it fits.
@@ -464,6 +473,41 @@ mod tests {
     /// What the tempo estimator does in the real pipeline: four times a
     /// second, report the period and how long ago the last beat fell. Beats
     /// sit at whole multiples of the period from t = 0.
+    /// The same music twice, once with the clock going back by ten minutes
+    /// in the middle: the grid counts the same beats and stands at the same
+    /// place between two of them.
+    #[test]
+    fn a_clock_that_goes_back_changes_nothing() {
+        let run = |rebase: bool| {
+            let mut p = Phrasing::new(8);
+            let bands = [0.4f32; 8];
+            let period = 0.5f32;
+            let start = 700.0f32;
+            let mut shift = 0.0f32;
+            for hop in 0..6000u32 {
+                let real = start + hop as f32 * HOP_S;
+                if rebase && hop == 3000 {
+                    shift = 600.0;
+                    p.rebase(shift);
+                }
+                let t = real - shift;
+                if hop % 24 == 0 {
+                    p.on_tempo(t, period, real % period, 0.8);
+                }
+                if (real % period) < HOP_S {
+                    p.on_onset(t, 1.0);
+                }
+                p.advance(t, HOP_S, &bands);
+            }
+            (p.beat_count(), p.beat_phase(), p.grid_conf())
+        };
+        let (plain, moved) = (run(false), run(true));
+        assert_eq!(plain.0, moved.0);
+        assert!((plain.1 - moved.1).abs() < 0.02, "{} vs {}", plain.1, moved.1);
+        assert!((plain.2 - moved.2).abs() < 0.02, "{} vs {}", plain.2, moved.2);
+        assert!(plain.0 > 100.0);
+    }
+
     fn steer(p: &mut Phrasing, hop: u32, t: f32, bpm: f32) {
         if hop % 24 == 0 {
             let period = 60.0 / bpm;
