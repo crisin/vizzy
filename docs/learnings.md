@@ -62,6 +62,12 @@ Short, dated notes on what surprised us. Newest first.
 - **A copied key label is wrong sooner or later.** Moving fifteen labels to
   `keys.ts` turned up one that already was: "Taste Shift+B" under the
   layer B switch, which is toggled with B.
+- **An undo stack needs a deadline per entry, not one timer.** Restarting
+  the timer on every deletion would keep the first offer on screen past its
+  own eight seconds — and a Whisper model is really removed after 8.5 s,
+  so its "Rückgängig" would bring back nothing. Each entry expires on its
+  own; the stack takes `now` as an argument, which is what makes it
+  testable in plain Node (`src/ui/undo.test.ts`).
 - **An independent read finds what the author cannot.** All of the above in
   the new code came from a reviewer that only got the diff, not the
   reasoning. The list of what is still open: `docs/review-2026-11-18.md`.

@@ -12,7 +12,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { BCVisualizer } from "butterchurn";
 import { getBasePresetKeys } from "butterchurn-presets/presetPackMeta.js";
 import { keyLabel, matchKey, withKey } from "./keys";
-import { undoOffers } from "./ui/undo";
+import { undoOffers, useUndo } from "./ui/undo";
 import { contextLost, NOTICE_LOST, NOTICE_STUCK, renderNotice, Retry } from "./render/recover";
 import { InfoOverlay } from "./ui/InfoOverlay";
 import { overlayMode, useOverlayMode } from "./ui/overlayMode";
@@ -698,27 +698,11 @@ function App() {
   );
 
   /* ---- undo for deletions: delete right away, offer to take it back ---- */
-  const [undo, setUndo] = useState<{ msg: string; run: () => void } | null>(null);
-  const undoTimer = useRef(0);
-  const undoRef = useRef<(() => void) | null>(null);
-  const offerUndo = useCallback((msg: string, run: () => void) => {
-    window.clearTimeout(undoTimer.current);
-    undoRef.current = run;
-    setUndo({ msg, run });
-    undoTimer.current = window.setTimeout(() => {
-      undoRef.current = null;
-      setUndo(null);
-    }, 8000);
-  }, []);
-  // stores and workshops that delete something offer the way back here
-  useEffect(() => undoOffers.attach(offerUndo), [offerUndo]);
-  const runUndo = useCallback(() => {
-    window.clearTimeout(undoTimer.current);
-    const run = undoRef.current;
-    undoRef.current = null;
-    setUndo(null);
-    run?.();
-  }, []);
+  // The offers stack (ui/undo.ts): a second deletion does not make the first
+  // one final. App only shows the newest.
+  const undo = useUndo();
+  const offerUndo = undoOffers.offer;
+  const runUndo = undoOffers.undo;
 
   const removeUserPreset = useCallback(
     (name: string) => {
@@ -2803,7 +2787,10 @@ function App() {
       />
       {undo && (
         <div className="toast toast-undo" role="status">
-          <span>{undo.msg}</span>
+          <span>
+            {undo.msg}
+            {undo.more > 0 && <small className="toast-more"> · davor {undo.more} weitere</small>}
+          </span>
           <button type="button" className="mode-btn" onClick={runUndo}>
             Rückgängig
           </button>
