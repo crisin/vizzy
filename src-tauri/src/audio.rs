@@ -102,6 +102,30 @@ pub fn empty_frame() -> Vec<f32> {
     frame
 }
 
+/// The published frame, also after a thread died while holding it: it is a
+/// row of numbers with nothing to leave half done, and one stale frame is
+/// better than every later reader panicking on the poisoned lock.
+pub fn lock_frame(shared: &SharedAnalysis) -> std::sync::MutexGuard<'_, Vec<f32>> {
+    shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Runs one capture attempt; a panic comes back as an error like any other.
+fn guarded<T>(
+    run: impl FnOnce() -> Result<T, Box<dyn std::error::Error>>,
+) -> Result<T, Box<dyn std::error::Error>> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+        Ok(r) => r,
+        Err(p) => {
+            let msg = p
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| p.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "unknown".into());
+            Err(format!("capture thread panicked: {msg}").into())
+        }
+    }
+}
+
 /// How often the capture thread gave up on the chosen source and fell back
 /// to the default loopback — the frontend polls it to say so on screen.
 pub type Fallbacks = Arc<AtomicU32>;
@@ -119,7 +143,10 @@ pub fn spawn_capture(
             let mut failures = 0u32;
             loop {
                 let started = std::time::Instant::now();
-                match capture_loop(&shared, &spec, &rx, &params) {
+                // A panic in here (the capture crate, an index in the
+                // analysis) must not be the end of the picture for the rest
+                // of the evening: it counts as one more failed run.
+                match guarded(|| capture_loop(&shared, &spec, &rx, &params)) {
                     Ok(Some(next)) => {
                         spec = next;
                         failures = 0;
@@ -396,7 +423,7 @@ impl Analyzer {
             );
         }
 
-        let mut frame = shared.lock().unwrap();
+        let mut frame = lock_frame(shared);
         frame[0] = rms;
         frame[1] = peak;
         frame[4] = self.beat_env;
@@ -411,7 +438,7 @@ impl Analyzer {
         frame[13] = self.phrasing.grid_conf();
         drop(frame);
         self.voice.hop();
-        let mut frame = shared.lock().unwrap();
+        let mut frame = lock_frame(shared);
         frame[14] = self.voice.level;
         frame[15] = if self.voice.gate { 1.0 } else { 0.0 };
         frame[16] = self.voice.pitch;
@@ -433,7 +460,7 @@ impl Analyzer {
         }
         self.beat_env *= 0.8;
         self.phrasing.decay();
-        let mut frame = shared.lock().unwrap();
+        let mut frame = lock_frame(shared);
         frame[0] *= 0.82;
         frame[1] *= 0.82;
         frame[4] = self.beat_env;
@@ -940,6 +967,28 @@ mod pipeline_tests {
     /// the confidence stuck near 0.1 as a result. Every earlier test fed the
     /// grid the *true* tempo and so never saw it. This one goes through the
     /// whole analyzer, audio in, grid out.
+    #[test]
+    fn a_panic_is_one_failed_run_not_the_end() {
+        let r: Result<(), _> = guarded(|| panic!("index out of bounds"));
+        assert!(r.unwrap_err().to_string().contains("index out of bounds"));
+        let r = guarded(|| Ok(7));
+        assert_eq!(r.unwrap(), 7);
+    }
+
+    #[test]
+    fn the_frame_survives_a_thread_that_died_holding_it() {
+        let shared: SharedAnalysis = Arc::new(Mutex::new(empty_frame()));
+        let s2 = shared.clone();
+        let _ = std::thread::spawn(move || {
+            let mut f = s2.lock().unwrap();
+            f[0] = 0.5;
+            panic!("while holding the frame");
+        })
+        .join();
+        assert!(shared.is_poisoned());
+        assert_eq!(lock_frame(&shared)[0], 0.5);
+    }
+
     /// The capture loops hand over whole packets (480 frames on a usual
     /// Windows device). The hop must not depend on their size: publishing
     /// once per packet and starting the count again gave a frame every 960

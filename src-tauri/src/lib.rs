@@ -35,7 +35,7 @@ fn audio_fallbacks(state: tauri::State<'_, AudioState>) -> u32 {
 /// `[header..., bands..., wave...]` — see `audio::HEADER` for the layout.
 #[tauri::command]
 fn get_analysis_frame(state: tauri::State<'_, AudioState>) -> tauri::ipc::Response {
-    let frame = state.shared.lock().unwrap();
+    let frame = audio::lock_frame(&state.shared);
     let mut bytes = Vec::with_capacity(frame.len() * 4);
     for v in frame.iter() {
         bytes.extend_from_slice(&v.to_le_bytes());

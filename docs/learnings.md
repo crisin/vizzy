@@ -45,6 +45,15 @@ Short, dated notes on what surprised us. Newest first.
   quiet.** Plugging in headphones leaves the speakers in place, silent.
   WASAPI only errors when the device disappears. Compare the default
   device's id once a second while following the default.
+- **Undoing a mode is not a chain of `?`.** Leaving the overlay stopped at
+  the first failed window call — and the first call was the one that makes
+  the window clickable again. Try every step, return only the error that
+  matters, and keep the saved state when that one fails so a second
+  keypress can try again.
+- **A thread that panics takes its mutex with it.** `catch_unwind` around
+  the capture loop keeps the thread, but a lock held at that moment stays
+  poisoned and every reader's `unwrap` panics from then on. For plain data
+  (`Vec<f32>`), take the guard out of the `PoisonError`.
 - **An independent read finds what the author cannot.** All of the above in
   the new code came from a reviewer that only got the diff, not the
   reasoning. The list of what is still open: `docs/review-2026-11-18.md`.
