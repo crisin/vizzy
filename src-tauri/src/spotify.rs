@@ -113,6 +113,9 @@ pub fn new() -> Shared {
     })
 }
 
+/// Playlist names kept: the picker alone brings up to 500.
+const NAMES_MAX: usize = 2000;
+
 enum Fail {
     /// no tokens / refresh token revoked — needs the user
     Disconnected,
@@ -200,6 +203,16 @@ impl Spotify {
             redirect_uri: REDIRECT_URI,
             error: self.error.lock().unwrap().clone(),
         }
+    }
+
+    /// Remembers what a playlist is called. The names can be asked for again
+    /// at any time, so a full table simply starts over.
+    fn note_name(&self, uri: &str, name: Option<String>) {
+        let mut names = self.names.lock().unwrap();
+        if names.len() >= NAMES_MAX && !names.contains_key(uri) {
+            names.clear();
+        }
+        names.insert(uri.to_string(), name);
     }
 
     fn set_error(&self, e: Option<String>) {
@@ -329,7 +342,7 @@ impl Spotify {
             _ => None,
         };
         // also cache misses (a playlist we may not read) — no re-asking every poll
-        self.names.lock().unwrap().insert(uri.to_string(), name.clone());
+        self.note_name(uri, name.clone());
         name
     }
 
@@ -545,7 +558,7 @@ pub async fn spotify_playlists(sp: tauri::State<'_, Shared>) -> Result<Vec<Playl
         };
         for p in v["items"].as_array().into_iter().flatten() {
             let (Some(uri), Some(name)) = (p["uri"].as_str(), p["name"].as_str()) else { continue };
-            sp.names.lock().unwrap().insert(uri.to_string(), Some(name.to_string()));
+            sp.note_name(uri, Some(name.to_string()));
             out.push(PlaylistInfo {
                 uri: uri.to_string(),
                 name: name.to_string(),

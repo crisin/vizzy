@@ -260,8 +260,24 @@ pub async fn newhelper_song(
             &[("spotifyId", sid.as_str()), ("title", title.as_str()), ("artist", artist.as_str())],
         )
         .await?;
-    nh.cache.lock().unwrap().insert(key, (Instant::now(), v.clone()));
+    remember(&mut nh.cache.lock().unwrap(), key, v.clone(), Instant::now());
     Ok(v)
+}
+
+/// Most answers kept at once. One per song played in the last ten minutes
+/// is three or four; this is for whatever asks faster than that.
+const CACHE_MAX: usize = 64;
+
+/// Puts an answer into the cache and throws out what has expired — nothing
+/// else ever did, so an evening left one entry per song behind, lyrics
+/// included.
+fn remember(cache: &mut HashMap<String, (Instant, serde_json::Value)>, key: String, v: serde_json::Value, now: Instant) {
+    cache.retain(|_, (at, _)| now.duration_since(*at) < CACHE_TTL);
+    while cache.len() >= CACHE_MAX {
+        let Some(oldest) = cache.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone()) else { break };
+        cache.remove(&oldest);
+    }
+    cache.insert(key, (now, v));
 }
 
 #[cfg(test)]
@@ -343,6 +359,24 @@ mod tests {
         let err = client(&base, "nh_test").post("/integrations/vizzy/takes", &body).await.unwrap_err();
         h.join().unwrap();
         assert!(err.contains("noch keine Aufnahmen"), "{err}");
+    }
+
+    #[test]
+    fn the_cache_forgets() {
+        let mut cache = HashMap::new();
+        let t0 = Instant::now();
+        remember(&mut cache, "old".into(), serde_json::json!(1), t0);
+        // expired entries go when the next one comes
+        remember(&mut cache, "new".into(), serde_json::json!(2), t0 + CACHE_TTL + Duration::from_secs(1));
+        assert_eq!(cache.keys().collect::<Vec<_>>(), ["new"]);
+        // and it never holds more than CACHE_MAX, oldest out first
+        let t1 = t0 + CACHE_TTL + Duration::from_secs(2);
+        for i in 0..CACHE_MAX as u64 + 10 {
+            remember(&mut cache, format!("k{i}"), serde_json::json!(i), t1 + Duration::from_millis(i));
+        }
+        assert_eq!(cache.len(), CACHE_MAX);
+        assert!(!cache.contains_key("new") && !cache.contains_key("k0"));
+        assert!(cache.contains_key(&format!("k{}", CACHE_MAX + 9)));
     }
 
     #[test]

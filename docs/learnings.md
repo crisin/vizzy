@@ -79,6 +79,16 @@ Short, dated notes on what surprised us. Newest first.
   read up to 8 MB of body before looking at the token. Split out as
   `read_request` over any `BufRead`, the order is testable with a `Cursor`
   — no socket and no app needed.
+- **A cache with a TTL still grows if nothing sweeps it.** The Lyrics
+  Helper cache checked the age on read and never removed an entry; a key
+  that is not asked for again stays for good. Sweep on insert.
+- **A content-hashed cache key needs a collector.** Preview pictures are
+  keyed by preset content, so every edit left the old picture behind.
+  Deleting "what no current key asks for" is only safe once every preset
+  resolved — while the pack is still loading, everything looks unwanted.
+- **Recorded audio is 115 MB an hour.** The lyrics log held 157 MB after
+  five evenings. It has a budget now (2 GB, oldest first), and the switch
+  that turns recording on says so.
 - **An independent read finds what the author cannot.** All of the above in
   the new code came from a reviewer that only got the diff, not the
   reasoning. The list of what is still open: `docs/review-2026-11-18.md`.

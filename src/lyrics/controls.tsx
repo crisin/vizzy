@@ -301,7 +301,8 @@ function LogAudio() {
         Audio mitschneiden
         <small className="set-hint">
           Was Whisper gehört hat, eine WAV-Datei pro Song (16 kHz mono, ~1,9 MB pro Minute) — zum Anhören und um
-          einen Song mit anderen Reglern offline nachzuspielen (<code>lyrics_offline</code>, README).
+          einen Song mit anderen Reglern offline nachzuspielen (<code>lyrics_offline</code>, README). Ab 2 GB
+          (etwa 17 Stunden) löscht vizzy die ältesten Mitschnitte.
         </small>
       </span>
     </label>

@@ -10,6 +10,7 @@ import {
   PreviewGenerator,
   VARIANT_FRAMES,
   cacheKey,
+  deletePreview,
   loadAllPreviews,
   suggestEnergy,
   type GeneratorStatus,
@@ -161,15 +162,27 @@ export function PresetLibrary({
         setCacheLoading(false);
         const byKey = new Map(recs.map((r) => [r.key, r]));
         const jobs = [];
+        const wanted = new Set<string>();
+        let complete = true;
         // grid order (by title), so the visible cards fill in top to bottom
         const ordered = [...entries].sort((a, b) => a.title.localeCompare(b.title));
         for (const e of ordered) {
           const preset = resolvePreset(e.key);
-          if (!preset) continue;
+          if (!preset) {
+            complete = false;
+            continue;
+          }
           const key = cacheKey(e.key, preset);
+          wanted.add(key);
           const hit = byKey.get(key);
           if (hit) addRecord(hit);
           else jobs.push({ presetKey: e.key, preset, key });
+        }
+        // Every edit of a preset gets a new key, and nothing ever removed
+        // the old picture. With the whole catalogue resolved, what no preset
+        // asks for any more can go.
+        if (complete) {
+          for (const r of recs) if (!wanted.has(r.key)) void deletePreview(r.key).catch(() => {});
         }
         if (jobs.length) {
           genRef.current ??= new PreviewGenerator(addRecord, setGenStatus);
