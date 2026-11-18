@@ -89,6 +89,21 @@ Short, dated notes on what surprised us. Newest first.
 - **Recorded audio is 115 MB an hour.** The lyrics log held 157 MB after
   five evenings. It has a budget now (2 GB, oldest first), and the switch
   that turns recording on says so.
+- **Measure before tuning a render loop.** The review listed per-frame
+  allocations and string-built parameter lookups as a speed problem. One
+  frame of script costs 0.35–1.0 ms of a 16.7 ms budget, a slider move with
+  a full re-render 0.4 ms. Nothing was changed. (Wrap
+  `requestAnimationFrame` and time the callback; it works even where the
+  frame rate itself is throttled.)
+- **A CSP for Butterchurn needs `unsafe-eval`.** Presets are code and run
+  through `new Function`. What the policy still buys: no foreign scripts,
+  pictures or connections. Tauri applies it to the built app only; to try
+  it earlier, build the frontend with the policy as a `<meta>` tag and open
+  it in a browser (`built` in `.claude/launch.json`).
+- **A list that needs names should not load files.** `getAll()` on a store
+  whose records carry their bytes reads all of them. `getAllKeys()` plus a
+  small self-repairing cache of what the list shows does the same job
+  without a schema change in the main database.
 - **An independent read finds what the author cannot.** All of the above in
   the new code came from a reviewer that only got the diff, not the
   reasoning. The list of what is still open: `docs/review-2026-11-18.md`.
