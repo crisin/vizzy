@@ -36,6 +36,20 @@ export type NewsEntry = {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "whisper-builtin",
+    date: "2026-11-18",
+    title: "Whisper ist eingebaut",
+    text: "Live-Lyrics brauchen keinen eigenen Server mehr: vizzy lädt Whisper einmal herunter und startet es selbst, auf jeder Grafikkarte. Wer schon einen Server betreibt, behält ihn unter „Eigener Server“.",
+    controls: ["lyrics:whisper", "lyrics:enabled"],
+    home: { tab: "lyrics", section: "lyrics.server", label: "Lyrics → Whisper" },
+  },
+  {
+    id: "setup-guide",
+    date: "2026-11-18",
+    title: "Einrichtung",
+    text: "Ganz oben in diesem Tab steht jetzt, womit sich vizzy verbinden lässt — Whisper, Spotify, Lyrics Helper — und was davon schon eingerichtet ist.",
+  },
+  {
     id: "aktuell",
     date: "2026-11-17",
     title: "Aktuell",

@@ -15,6 +15,7 @@ import { matchKey, withKey } from "./keys";
 import { InfoOverlay } from "./ui/InfoOverlay";
 import { overlayMode, useOverlayMode } from "./ui/overlayMode";
 import { LyricsOverlay } from "./lyrics/LyricsOverlay";
+import { SetupHint } from "./setup/SetupGuide";
 import { LyricsSettings } from "./lyrics/LyricsSettings";
 import { useUnseenNews } from "./news/news";
 import { lyrics } from "./lyrics/store";
@@ -2727,6 +2728,14 @@ function App() {
           setSettingsOpen(true);
         }}
       />
+      {!settingsOpen && (
+        <SetupHint
+          onOpen={() => {
+            setDrawerTab("aktuell");
+            setSettingsOpen(true);
+          }}
+        />
+      )}
       <InfoOverlay
         nonce={infoNonce}
         onSongChange={params.get("ui", "infoOnSong") >= 0.5}

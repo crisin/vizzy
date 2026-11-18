@@ -165,9 +165,21 @@ See [PLAN.md](PLAN.md) for the roadmap.
   the captured audio itself, and the stage shows it as subtitles. `src-tauri/src/lyrics.rs` sends
   a sliding window (up to 12 s) to the server every half second; a line
   counts once two runs agree on it, everything newer is the tentative tail.
-  Server: `cd tools/whisper-server && docker compose up -d` (whisper.cpp
-  with CUDA, `large-v3-turbo`, port 8178). Settings → *Lyrics* has the
-  switch, the server address with a connection test, language and prompt,
+  **Built-in Whisper** (`src-tauri/src/whisper_local.rs`, `PLAN-whisper.md`):
+  Settings → *Lyrics* → *Whisper einrichten* downloads whisper.cpp's server
+  (a Vulkan build, so any GPU vendor; 46 MB) and a model (`large-v3-turbo`,
+  1.6 GB, or its `q5_0` quantisation, 0.57 GB) into
+  `<app_local_data>/whisper/`, checked by SHA-256; vizzy then starts the
+  server on a free local port whenever lyrics are on, restarts it if it
+  dies and stops it a minute after lyrics go off. Measured on an RTX 5070:
+  ~180 ms per request, ready 2 s after the start. Windows x64 only so
+  far; elsewhere the settings say so and the own server remains. The build comes from
+  `tools/whisper-server/build-win.ps1`.
+  **Own server** instead: `cd tools/whisper-server && docker compose up -d`
+  (whisper.cpp with CUDA, port 8178), or anything OpenAI-compatible; a
+  `lyrics.json` from before the built-in server keeps using its own.
+  Settings → *Lyrics* has the
+  switch, built-in or own server (address with a connection test), language and prompt,
   how the text looks (position, size, lines, style, animation, fade-out,
   loudness pulse, a stats line) and every engine knob (step, window,
   agreement, silence, filters), with three profiles (*Schnell*,
@@ -271,6 +283,11 @@ Three levels, three kinds of window (see [PLAN-ux.md](PLAN-ux.md)):
   control by its name or explanation and shows it right there, adjustable,
   under a link to its fixed place (also parameters of scenes that are not
   running). Esc clears the field.
+- **Einrichtung** — at the top of *Aktuell*: Whisper, Spotify and Lyrics
+  Helper with their state, each the same block as at its fixed place
+  (`src/setup/SetupGuide.tsx`). A fresh install points to it once, on the
+  stage. The walk-through for people who just want to use vizzy is
+  [docs/erste-schritte.md](docs/erste-schritte.md).
 - **Aktuell** — the first settings tab: what is new, newest first and by
   day, each entry with the controls it brought (live, the same controls as
   at their fixed place) and a link that opens that place. A dot on ⚙ and on

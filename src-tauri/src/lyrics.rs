@@ -35,6 +35,8 @@ use tauri::{Emitter, Manager};
 use crate::lyrics_take::{SongInfo, Take};
 
 const FILE: &str = "lyrics.json";
+/// `Config::server`: the built-in server; anything else means `url`
+const BUILTIN: &str = "builtin";
 /// what Whisper wants
 const RATE: usize = 16000;
 /// The tap never holds more than this (worker stalled ⇒ oldest audio goes).
@@ -534,6 +536,11 @@ impl Agreement {
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
     enabled: bool,
+    /// `builtin`: vizzy's own whisper-server (`whisper_local.rs`); `custom`:
+    /// the server at `url`
+    server: String,
+    /// which model the built-in server loads (`whisper_local::MODELS`)
+    local_model: String,
     /// `http://127.0.0.1:8178` (whisper.cpp) or `http://…/v1` (OpenAI-compatible)
     url: String,
     /// `auto` or an ISO code (`de`, `en`)
@@ -557,6 +564,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             enabled: false,
+            server: BUILTIN.into(),
+            local_model: "standard".into(),
             // tools/whisper-server/compose.yaml
             url: "http://127.0.0.1:8178".into(),
             language: "auto".into(),
@@ -648,7 +657,14 @@ struct Update {
 pub fn spawn(app: tauri::AppHandle, me: Shared) {
     if let Ok(dir) = app.path().app_data_dir() {
         let path = dir.join(FILE);
-        if let Some(mut cfg) = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str::<Config>(&s).ok()) {
+        let text = std::fs::read_to_string(&path).ok();
+        if let Some(mut cfg) = text.as_deref().and_then(|s| serde_json::from_str::<Config>(s).ok()) {
+            // a file from before the built-in server was set up for a server
+            // of its own: it keeps that one
+            let knows = text.as_deref().and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok()).is_some_and(|v| v.get("server").is_some());
+            if !knows {
+                cfg.server = "custom".into();
+            }
             cfg.tuning = cfg.tuning.sane();
             *me.cfg.lock().unwrap() = cfg;
         }
@@ -657,7 +673,7 @@ pub fn spawn(app: tauri::AppHandle, me: Shared) {
     let cfg = me.cfg.lock().unwrap().clone();
     TAP.set(cfg.enabled);
     if cfg.enabled {
-        eprintln!("[vizzy-lyrics] on, server {}", cfg.url);
+        eprintln!("[vizzy-lyrics] on, server {}", if cfg.server == BUILTIN { BUILTIN } else { cfg.url.as_str() });
     }
     tauri::async_runtime::spawn(run(app, me));
 }
@@ -844,6 +860,9 @@ async fn run(app: tauri::AppHandle, me: Shared) {
     let mut paused = true;
     // running stats, logged every 30 runs
     let (mut runs, mut infer_sum, mut infer_max) = (0u32, 0u128, 0u128);
+    let local = app.state::<crate::whisper_local::Shared>().inner().clone();
+    // the built-in server is not up (yet): said once, not on every step
+    let mut waiting = false;
 
     // `behind`: (seconds since the newest line ended, since it started)
     let emit = |eng: &Engine, tentative: String, behind: Option<(f32, f32)>, infer_ms: u32, window_s: f32, error: Option<String>| {
@@ -865,7 +884,7 @@ async fn run(app: tauri::AppHandle, me: Shared) {
 
     loop {
         tokio::time::sleep(next.saturating_duration_since(Instant::now())).await;
-        let cfg = me.cfg.lock().unwrap().clone();
+        let mut cfg = me.cfg.lock().unwrap().clone();
         let step = cfg.tuning.step();
         next += step;
         if next < Instant::now() {
@@ -884,6 +903,31 @@ async fn run(app: tauri::AppHandle, me: Shared) {
             me.notes.lock().unwrap().clear();
             finish(&app, &mut take);
             continue;
+        }
+        if cfg.server == BUILTIN {
+            // keeps the built-in server alive, and asks where it answers
+            local.want(&cfg.local_model);
+            match local.url() {
+                Some(url) => {
+                    cfg.url = url;
+                    cfg.model = crate::whisper_local::model_file(&cfg.local_model).into();
+                    waiting = false;
+                }
+                None => {
+                    // not set up, or the model is still loading: nothing to
+                    // ask, and no backlog of old audio for when it is there
+                    raw.clear();
+                    TAP.take(&mut raw);
+                    if !waiting {
+                        waiting = true;
+                        eng = Engine::default();
+                        rs = None;
+                        last_err = None;
+                        emit(&eng, String::new(), None, 0, 0.0, None);
+                    }
+                    continue;
+                }
+            }
         }
         // the transcript log: session start, song changes, knob changes
         let lv = cfg.log;
@@ -1134,9 +1178,14 @@ pub fn lyrics_reset(me: tauri::State<'_, Shared>) {
 /// Sends one second of silence to the server at `url` and says how long the
 /// answer took, in milliseconds — the settings' "Verbindung testen".
 #[tauri::command]
-pub async fn lyrics_test(url: String, me: tauri::State<'_, Shared>) -> Result<u32, String> {
+pub async fn lyrics_test(
+    url: String,
+    me: tauri::State<'_, Shared>,
+    local: tauri::State<'_, crate::whisper_local::Shared>,
+) -> Result<u32, String> {
     let mut cfg = me.cfg.lock().unwrap().clone();
-    cfg.url = url;
+    // no address: the built-in server, if it is up
+    cfg.url = if url.trim().is_empty() { local.url().ok_or("Das eingebaute Whisper läuft gerade nicht")? } else { url };
     let http = reqwest::Client::builder().timeout(Duration::from_secs(30)).build().map_err(|e| e.to_string())?;
     let t0 = Instant::now();
     transcribe(&http, &cfg, &vec![0.0; RATE]).await?;

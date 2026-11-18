@@ -1,0 +1,70 @@
+/* "Einrichtung" in the Aktuell tab, and the first-start hint on the stage */
+
+.setup-step {
+  padding: 10px 0 12px;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+}
+.setup-step:first-of-type {
+  border-top: 0;
+}
+
+.setup-mark {
+  display: inline-block;
+  width: 1.3em;
+  color: #94a3b8;
+}
+.setup-step.done .setup-mark {
+  color: #4ade80;
+}
+
+.setup-state {
+  margin-left: 8px;
+  font-size: var(--ui-font-sub);
+  font-weight: 400;
+  color: #94a3b8;
+}
+.setup-step.done .setup-state {
+  color: #4ade80;
+}
+
+/* the cockpit's blocks, shown inside the drawer */
+.setup-step .cockpit-sec {
+  padding: 0;
+  border: 0;
+}
+
+.setup-hint {
+  position: fixed;
+  left: 50%;
+  bottom: 12vh;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: stretch;
+  font-family: system-ui, sans-serif;
+  font-size: max(13px, 1.7vh);
+  color: #e2e8f0;
+  background: rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+}
+.setup-hint button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.setup-hint-go {
+  padding: 9px 14px;
+}
+.setup-hint-x {
+  padding: 0 12px;
+  border-left: 1px solid rgba(148, 163, 184, 0.3) !important;
+  color: #94a3b8 !important;
+}
+.setup-hint button:hover {
+  background: rgba(56, 189, 248, 0.14);
+}

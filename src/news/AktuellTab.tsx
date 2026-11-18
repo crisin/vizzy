@@ -1,13 +1,15 @@
 // The "Aktuell" tab of the settings drawer: what is new, newest first,
 // with the controls each feature brought — adjustable right here — and a
 // link to where they live for good. A view onto existing controls, not a
-// second home for them (PLAN-ux.md, "Aktuell").
+// second home for them (PLAN-ux.md, "Aktuell"). Above the news: the setup
+// guide (setup/SetupGuide.tsx), a shop window of the same kind.
 
 import { useEffect, useReducer, useState, type ReactNode } from "react";
 import { keyLabel } from "../keys";
 import { Section, revealSection } from "../ui/ParamRow";
 import { renderControl } from "../ui/SettingsSearch";
 import { VISIBLE_NEWS, newsSeen, type AppControlId, type NewsEntry } from "./news";
+import { SetupGuide } from "../setup/SetupGuide";
 
 const DAY = new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "long", year: "numeric" });
 
@@ -37,12 +39,18 @@ export function AktuellTab({
   };
 
   if (VISIBLE_NEWS.length === 0) {
-    return <p className="set-note">Gerade nichts Neues. Alle Einstellungen stehen in den Tabs daneben.</p>;
+    return (
+      <div className="news">
+        <SetupGuide onTab={onTab} />
+        <p className="set-note">Gerade nichts Neues. Alle Einstellungen stehen in den Tabs daneben.</p>
+      </div>
+    );
   }
 
   const days = [...new Set(VISIBLE_NEWS.map((e) => e.date))];
   return (
     <div className="news">
+      <SetupGuide onTab={onTab} />
       <p className="set-note">
         Was neu ist, mit den Reglern dazu — hier direkt einstellbar. Jeder Regler steht auch an seinem festen
         Platz; der Link unter dem Eintrag führt hin.

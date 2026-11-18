@@ -20,6 +20,10 @@ const inTauri = "__TAURI_INTERNALS__" in window;
 /** Mirrors `lyrics::Config` (flat, camelCase). */
 export type LyricsConfig = {
   enabled: boolean;
+  /** "builtin": vizzy's own Whisper (whisperLocal.ts); "custom": the server at `url` */
+  server: string;
+  /** which model the built-in Whisper loads */
+  localModel: string;
   url: string;
   language: string;
   model: string;
@@ -48,6 +52,8 @@ export type LyricsConfig = {
 
 export const DEFAULT_CONFIG: LyricsConfig = {
   enabled: false,
+  server: "builtin",
+  localModel: "standard",
   url: "http://127.0.0.1:8178",
   language: "auto",
   model: "",

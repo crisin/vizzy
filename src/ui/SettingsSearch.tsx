@@ -59,6 +59,7 @@ type Item = {
 // switches that are not schema parameters: what to find them by
 const OTHER: [ref: string, words: string, tab: string, section?: string, sectionLabel?: string][] = [
   ["lyrics:enabled", "Live-Lyrics Whisper an aus Untertitel", "lyrics"],
+  ["lyrics:whisper", "Whisper einrichten eingebaut eigener Server Modell Download Adresse Docker", "lyrics", "lyrics.server", "Whisper"],
   ["lyrics:profile", "Profil Erkennung schnell ausgeglichen akkurat", "lyrics"],
   ["lyrics:recordAll", "Alles mitschneiden Debug Aufnahme Audio Protokoll", "lyrics", "lyrics.log", "Protokoll"],
   ["lyrics:log", "Mitschreiben Protokoll Log Zeilen Debug", "lyrics", "lyrics.log", "Protokoll"],

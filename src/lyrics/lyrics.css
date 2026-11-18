@@ -361,3 +361,57 @@
 .lyr-take-error {
   color: #ff9a8a;
 }
+
+/* ---- the built-in Whisper (the "Whisper" section) ---- */
+
+/* not an error: the download runs, the model loads */
+.lyr-hint-calm {
+  color: #e2e8f0;
+  background: rgba(15, 23, 42, 0.78);
+  border-color: rgba(148, 163, 184, 0.4);
+}
+
+.lyr-models {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lyr-model {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 6px 8px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: var(--ui-radius, 6px);
+  cursor: pointer;
+}
+.lyr-model.active {
+  border-color: rgba(56, 189, 248, 0.6);
+  background: rgba(56, 189, 248, 0.08);
+}
+.lyr-model input {
+  margin-top: 3px;
+}
+.lyr-model .set-hint {
+  display: block;
+}
+
+.lyr-dl {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: stretch;
+}
+.lyr-dl .lyr-row {
+  align-items: center;
+}
+.lyr-grow {
+  flex: 1 1 auto;
+}
+
+.lyr-progress {
+  width: 100%;
+  height: 8px;
+  accent-color: #38bdf8;
+}

@@ -10,6 +10,7 @@ import { DEFAULT_CONFIG, lyrics, useLyrics, type LyricsConfig } from "./store";
 import { LyricsControl } from "./controls";
 import { useSynced } from "./synced";
 import { TakesSection } from "./TakesSection";
+import { sizeLabel, useWhisperLocal, whisperLocal } from "./whisperLocal";
 
 const LANGUAGES: [string, string][] = [
   ["auto", "Automatisch erkennen"],
@@ -60,11 +61,8 @@ const KNOBS: Knob[] = [
 export function LyricsSettings({ offerUndo }: { offerUndo?: (msg: string, run: () => void) => void }) {
   const s = useLyrics();
   const cfg = s.cfg;
-  const [url, setUrl] = useState(cfg.url);
-  const [test, setTest] = useState<{ busy: boolean; msg: string; ok: boolean } | null>(null);
   const [, tick] = useState(0);
   const [, bump] = useReducer((n: number) => n + 1, 0);
-  useEffect(() => setUrl(cfg.url), [cfg.url]);
   // the status line ages ("seit 3 s still") without events
   useEffect(() => {
     if (!cfg.enabled) return;
@@ -77,14 +75,6 @@ export function LyricsSettings({ offerUndo }: { offerUndo?: (msg: string, run: (
     (cfg.filterInventions !== DEFAULT_CONFIG.filterInventions ? 1 : 0) +
     (cfg.dropUnconfirmed !== DEFAULT_CONFIG.dropUnconfirmed ? 1 : 0) +
     (cfg.prompt !== "" ? 1 : 0);
-
-  const runTest = () => {
-    setTest({ busy: true, msg: "Prüfe …", ok: false });
-    lyrics
-      .test(url.trim())
-      .then((ms) => setTest({ busy: false, msg: `✓ erreichbar, Antwort in ${ms} ms`, ok: true }))
-      .catch((e) => setTest({ busy: false, msg: String(e), ok: false }));
-  };
 
   return (
     <div className="lyr-settings">
@@ -101,35 +91,9 @@ export function LyricsSettings({ offerUndo }: { offerUndo?: (msg: string, run: (
 
       <LyricsControl id="profile" />
 
-      <Section id="lyrics.server" title="Whisper-Server">
-        <form
-          className="lyr-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            lyrics.configure({ url: url.trim() });
-            runTest();
-          }}
-        >
-          <span className="set-label">Adresse</span>
-          <div className="lyr-row">
-            <input
-              className="lyr-input"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              onBlur={() => url.trim() !== cfg.url && lyrics.configure({ url: url.trim() })}
-              spellCheck={false}
-              aria-label="Adresse des Whisper-Servers"
-            />
-            <button type="submit" className="mode-btn" disabled={test?.busy}>
-              Testen
-            </button>
-          </div>
-          {test && <span className={`lyr-test ${test.ok ? "ok" : test.busy ? "" : "bad"}`}>{test.msg}</span>}
-          <small className="set-hint">
-            whisper.cpp-Server (<code>/inference</code>) oder OpenAI-kompatibel (Adresse endet auf{" "}
-            <code>/v1</code>). Starten: <code>docker compose up -d</code> in <code>tools/whisper-server</code>.
-          </small>
-        </form>
+      <Section id="lyrics.server" title="Whisper" badge={cfg.server === "custom" ? "eigener Server" : undefined}>
+        <LyricsControl id="whisper" />
+        <WhisperModels offerUndo={offerUndo} />
 
         <label className="set-row set-row-select">
           <span className="set-label">Sprache</span>
@@ -145,19 +109,6 @@ export function LyricsSettings({ offerUndo }: { offerUndo?: (msg: string, run: (
             ))}
           </select>
         </label>
-
-        {cfg.url.trim().replace(/\/$/, "").endsWith("/v1") && (
-          <label className="lyr-form">
-            <span className="set-label">Modell</span>
-            <input
-              className="lyr-input"
-              value={cfg.model}
-              placeholder="whisper-1"
-              onChange={(e) => lyrics.configure({ model: e.target.value })}
-              spellCheck={false}
-            />
-          </label>
-        )}
 
         <label className="lyr-form">
           <span className="set-label">
@@ -255,6 +206,32 @@ export function LyricsSettings({ offerUndo }: { offerUndo?: (msg: string, run: (
   );
 }
 
+/** Downloaded models of the built-in Whisper, each removable (with undo). */
+function WhisperModels({ offerUndo }: { offerUndo?: (msg: string, run: () => void) => void }) {
+  const { cfg } = useLyrics();
+  const w = useWhisperLocal();
+  const there = w.models.filter((m) => m.installed);
+  if (cfg.server === "custom" || there.length === 0) return null;
+  return (
+    <div className="set-seg">
+      {there.map((m) => (
+        <button
+          key={m.id}
+          type="button"
+          className="mode-btn"
+          title="Löscht das heruntergeladene Modell von der Festplatte"
+          onClick={() => {
+            const undo = whisperLocal.removeLater(m.id);
+            offerUndo?.(`Modell „${m.label}“ entfernt`, undo);
+          }}
+        >
+          {m.label} entfernen ({sizeLabel(m.size)})
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** Whether synced lines from Lyrics Helper are in play for this song. */
 function SyncStatus() {
   const sy = useSynced();
@@ -281,8 +258,24 @@ function SyncStatus() {
 /** One line: what the worker is doing right now. */
 function Status() {
   const s = useLyrics();
+  const w = useWhisperLocal();
   if (!s.cfg.enabled) return <p className="set-note">Aus.</p>;
   if (s.error) return <p className="lyr-test bad">{s.error}</p>;
+  if (s.cfg.server !== "custom" && !s.demo && w.state !== "running") {
+    return (
+      <p className="set-note">
+        {w.download
+          ? "An · Whisper wird gerade heruntergeladen"
+          : w.state === "starting"
+            ? "An · Whisper lädt das Modell …"
+            : w.state === "failed"
+              ? "An · Whisper startet nicht (siehe unten)"
+              : whisperLocal.ready(s.cfg.localModel)
+                ? "An · Whisper startet gleich …"
+                : "An · Whisper ist noch nicht eingerichtet (siehe unten)"}
+      </p>
+    );
+  }
   const quiet = s.lastEventAt ? (performance.now() - s.lastEventAt) / 1000 : Infinity;
   const head = s.demo
     ? "Demo im Browser (erfundener Text)"

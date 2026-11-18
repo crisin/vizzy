@@ -2,6 +2,41 @@
 
 Short, dated notes on what surprised us. Newest first.
 
+## 2026-11-18 — Whisper built in
+
+- **Vulkan is as fast as CUDA here.** whisper.cpp v1.9.5 with Vulkan on the
+  RTX 5070: 165–180 ms per request (median, two songs from the log), against
+  ~200 ms with the CUDA Docker image measured earlier. One build for every
+  GPU vendor is enough; no CUDA variant.
+- **The quantised model saves memory, not time.** `large-v3-turbo-q5_0`
+  took 213 ms (slower than the full model) and committed fewer lines on the
+  same song; it needs ~0.8 GB of VRAM instead of ~1.8 GB. It is the choice
+  for small cards, not for slow ones.
+- **The CPU is no fallback for live lyrics.** `--no-gpu`: 18 s per request
+  with turbo-q5, 1.2 s with `base` (and its text is poor). The settings say
+  so instead of offering a CPU model.
+- **Nobody upstream ships the build we need.** whisper.cpp's releases have
+  CPU and CUDA 11.8/12.4 for Windows x64 — no Vulkan, no CUDA 13 (RTX 50xx),
+  no server for macOS. Hence `tools/whisper-server/build-win.ps1`.
+- **"Static" still wanted a DLL.** With OpenMP on, the exe imports
+  `VCOMP140.DLL` (the VC++ redistributable), which a fresh Windows lacks.
+  `-DGGML_OPENMP=OFF` leaves `vulkan-1.dll` as the only import beyond the
+  system. `ldd` in Git Bash shows it.
+- **A child process needs a job object to die with its parent.** Killing
+  vizzy hard leaves a plain child running (and holding 2 GB of VRAM).
+  `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` on a job whose handle we never close
+  ends it whenever vizzy ends, crash included — checked with `taskkill /F`.
+- **Keep the downloader free of the app handle.** `fetch` takes a progress
+  closure, so resume (`Range`), hash check and cancel run as plain unit tests
+  against a ten-line TCP stand-in.
+- **A new default must not move people who set things up.** `lyrics.json`
+  without the new `server` key means "own server"; only a missing file
+  starts with the built-in one. With serde's container default the key would
+  silently have become `builtin`.
+- **Onboarding without a second UI.** The setup list is the cockpit's and
+  the Lyrics tab's own components next to a done/open mark — the same shop
+  window idea as the news tab.
+
 ## 2026-11-17 — "Aktuell": news with live controls
 
 - **"One place per function" survives a second view if the control is one
