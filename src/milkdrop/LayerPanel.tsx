@@ -1,3 +1,4 @@
+import { keyLabel } from "../keys";
 import { useState } from "react";
 import { ParamRow } from "../ui/ParamRow";
 import { comboStore, useCombos } from "./combos";
@@ -50,7 +51,7 @@ export function LayerPanel({
         <input type="checkbox" checked={cfg.enabled} onChange={(e) => set("enabled", e.target.checked)} />
         <span className="set-label">
           Layer B an
-          <small className="set-hint">Taste Shift+B</small>
+          <small className="set-hint">Taste {keyLabel("layerB")}</small>
         </span>
       </label>
 

@@ -12,6 +12,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { BCVisualizer } from "butterchurn";
 import { getBasePresetKeys } from "butterchurn-presets/presetPackMeta.js";
 import { keyLabel, matchKey, withKey } from "./keys";
+import { undoOffers } from "./ui/undo";
 import { contextLost, NOTICE_LOST, NOTICE_STUCK, renderNotice, Retry } from "./render/recover";
 import { InfoOverlay } from "./ui/InfoOverlay";
 import { overlayMode, useOverlayMode } from "./ui/overlayMode";
@@ -709,6 +710,8 @@ function App() {
       setUndo(null);
     }, 8000);
   }, []);
+  // stores and workshops that delete something offer the way back here
+  useEffect(() => undoOffers.attach(offerUndo), [offerUndo]);
   const runUndo = useCallback(() => {
     window.clearTimeout(undoTimer.current);
     const run = undoRef.current;
@@ -1860,7 +1863,7 @@ function App() {
     setSettingsOpen(false);
     setCockpitOpen(false);
     setTagBarOpen(false);
-    showToast("Präsentationsmodus · H holt die Bedienung zurück");
+    showToast(`Präsentationsmodus · ${keyLabel("presentation")} holt die Bedienung zurück`);
   }, [showToast]);
 
   // Key-triggered preset changes announce the new name (OSD) — the
@@ -2179,7 +2182,7 @@ function App() {
             title={withKey("Cockpit: laufender Song", "cockpit")}
             aria-label="Cockpit öffnen"
             aria-pressed={cockpitOpen}
-            aria-keyshortcuts="C"
+            aria-keyshortcuts={keyLabel("cockpit")}
           >
             ♪
           </button>
@@ -2192,7 +2195,7 @@ function App() {
             aria-label="Einstellungen öffnen"
             aria-pressed={settingsOpen}
             aria-controls="settings-panel"
-            aria-keyshortcuts="E"
+            aria-keyshortcuts={keyLabel("settings")}
           >
             ⚙
           </button>
@@ -2205,7 +2208,7 @@ function App() {
             aria-label="Hilfe und Tastenkürzel öffnen"
             aria-pressed={helpOpen}
             aria-controls="help-panel"
-            aria-keyshortcuts="?"
+            aria-keyshortcuts={keyLabel("help")}
           >
             ?
           </button>
@@ -2215,7 +2218,7 @@ function App() {
             onClick={() => void toggleFullscreen()}
             title={withKey("Vollbild", "fullscreen")}
             aria-label="Vollbild umschalten"
-            aria-keyshortcuts="F"
+            aria-keyshortcuts={keyLabel("fullscreen")}
           >
             ⛶
           </button>
@@ -2267,7 +2270,7 @@ function App() {
                 type="button"
                 className="pill-name"
                 onClick={() => setPresetLibOpen(true)}
-                title={`${presetKey} · Klick: Library (L)`}
+                title={withKey(`${presetKey} · Klick: Library`, "library")}
               >
                 <span className="pill-title">
                   {quarantine.includes(presetKey) ? "⛔ " : ""}

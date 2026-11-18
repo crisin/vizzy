@@ -54,6 +54,14 @@ Short, dated notes on what surprised us. Newest first.
   the capture loop keeps the thread, but a lock held at that moment stays
   poisoned and every reader's `unwrap` panics from then on. For plain data
   (`Vec<f32>`), take the guard out of the `PoisonError`.
+- **A remove that returns its undo.** `removeRule(id): () => void` — the
+  store knows what it took out and where it sat, so it is the one to put it
+  back; the UI only says "gelöscht" and hands the closure to `undoOffers`.
+  The closure checks that the thing is still gone and merges with what
+  changed since, instead of restoring a snapshot over newer edits.
+- **A copied key label is wrong sooner or later.** Moving fifteen labels to
+  `keys.ts` turned up one that already was: "Taste Shift+B" under the
+  layer B switch, which is toggled with B.
 - **An independent read finds what the author cannot.** All of the above in
   the new code came from a reviewer that only got the diff, not the
   reasoning. The list of what is still open: `docs/review-2026-11-18.md`.

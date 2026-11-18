@@ -155,11 +155,34 @@ class ListenerEngine {
     return l;
   }
 
-  removeListener(id: number) {
+  // The routing panel reads the lists directly and redraws itself after its
+  // own changes; an undo comes from outside it and has to say so.
+  private watchers = new Set<() => void>();
+  onChange(fn: () => void): () => void {
+    this.watchers.add(fn);
+    return () => {
+      this.watchers.delete(fn);
+    };
+  }
+  private changed() {
+    this.save();
+    for (const fn of this.watchers) fn();
+  }
+
+  /** Deletes the listener and its assignments. Returns the way back. */
+  removeListener(id: number): () => void {
+    const listenersBefore = this.listeners;
+    const assignmentsBefore = this.assignments;
     this.listeners = this.listeners.filter((l) => l.id !== id);
     this.assignments = this.assignments.filter((a) => a.listenerId !== id);
     this.values.delete(id);
     this.save();
+    return () => {
+      if (this.listeners.some((l) => l.id === id)) return;
+      this.listeners = mergeBack(listenersBefore, this.listeners, (l) => l.id === id);
+      this.assignments = mergeBack(assignmentsBefore, this.assignments, (a) => a.listenerId === id);
+      this.changed();
+    };
   }
 
   addAssignment(): Assignment {
@@ -175,9 +198,19 @@ class ListenerEngine {
     return a;
   }
 
-  removeAssignment(id: number) {
+  /** Returns the way back. */
+  removeAssignment(id: number): () => void {
+    const before = this.assignments;
     this.assignments = this.assignments.filter((a) => a.id !== id);
     this.save();
+    return () => {
+      if (this.assignments.some((a) => a.id === id)) return;
+      // its listener may be gone by now; an assignment to nothing stays out
+      const gone = before.find((a) => a.id === id);
+      if (!gone || !this.listeners.some((l) => l.id === gone.listenerId)) return;
+      this.assignments = mergeBack(before, this.assignments, (a) => a.id === id);
+      this.changed();
+    };
   }
 
   save() {
@@ -193,6 +226,17 @@ class ListenerEngine {
       // storage unavailable — routing still works for this session
     }
   }
+}
+
+/** `before` in its old order, with the deleted ones (`wasGone`) back in
+ *  place, the others as they are now, and what was added since at the end. */
+function mergeBack<T extends { id: number }>(before: T[], now: T[], wasGone: (x: T) => boolean): T[] {
+  const current = new Map(now.map((x) => [x.id, x]));
+  const old = new Set(before.map((x) => x.id));
+  return [
+    ...before.filter((x) => wasGone(x) || current.has(x.id)).map((x) => current.get(x.id) ?? x),
+    ...now.filter((x) => !old.has(x.id)),
+  ];
 }
 
 export const routing = new ListenerEngine();

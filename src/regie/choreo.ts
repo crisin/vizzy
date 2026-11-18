@@ -139,9 +139,18 @@ class ChoreoStore {
     this.set(this.list.map((c) => (c.key === key ? { ...c, ...p, updated: Date.now() } : c)));
   }
 
-  remove(key: string) {
+  /** Returns the way back. */
+  remove(key: string): () => void {
     if (this.rec?.key === key) this.stopRecording();
+    const at = this.list.findIndex((c) => c.key === key);
+    const gone = this.list[at];
     this.set(this.list.filter((c) => c.key !== key));
+    return () => {
+      if (!gone || this.get(key)) return;
+      const list = [...this.list];
+      list.splice(Math.min(at, list.length), 0, gone);
+      this.set(list);
+    };
   }
 
   addCue(key: string, cue: Omit<Cue, "id">): Cue {
@@ -156,9 +165,16 @@ class ChoreoStore {
     if (c) this.patch(key, { cues: c.cues.map((x) => (x.id === id ? { ...x, ...p } : x)).sort(byTime) });
   }
 
-  removeCue(key: string, id: string) {
+  /** Returns the way back. */
+  removeCue(key: string, id: string): () => void {
     const c = this.get(key);
+    const gone = c?.cues.find((x) => x.id === id);
     if (c) this.patch(key, { cues: c.cues.filter((x) => x.id !== id) });
+    return () => {
+      const now = this.get(key);
+      if (!gone || !now || now.cues.some((x) => x.id === id)) return;
+      this.patch(key, { cues: [...now.cues, gone].sort(byTime) });
+    };
   }
 
   // ---- recording

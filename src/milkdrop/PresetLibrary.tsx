@@ -1,3 +1,4 @@
+import { withKey } from "../keys";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDialogFocus } from "../useDialogFocus";
 import type { CatalogEntry } from "./catalog";
@@ -580,7 +581,7 @@ export function PresetLibrary({
                       + als Layer B
                     </button>
                   )}
-                  <button className={`mode-btn ${favorites.includes(sel.key) ? "active" : ""}`} onClick={() => onToggleFavorite(sel.key)} title="Favorit (S)">
+                  <button className={`mode-btn ${favorites.includes(sel.key) ? "active" : ""}`} onClick={() => onToggleFavorite(sel.key)} title={withKey("Favorit", "fav")}>
                     {favorites.includes(sel.key) ? "★" : "☆"}
                   </button>
                   {target === "a" && onDeleteUser && sel.key.startsWith("user:") && (

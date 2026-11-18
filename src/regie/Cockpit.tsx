@@ -3,6 +3,7 @@
 // charge, one-click binding of the current picture to song / artist /
 // playlist or a pool, and the Spotify connection. The queue lands here next.
 
+import { withKey } from "../keys";
 import { useEffect, useState } from "react";
 import { appLabel, contextLabel, nowPlaying, positionNow, useNowPlaying, type MediaSession } from "./nowPlaying";
 import { PictureSection } from "./PictureSection";
@@ -67,7 +68,7 @@ export function Cockpit({ presetKey, presetLabel, autoSwitch, canAssign, onClose
     <aside className="cockpit" aria-label="Cockpit">
       <div className="cockpit-head">
         <span className="cockpit-title">Cockpit</span>
-        <button type="button" className="mode-btn" onClick={onClose} title="Schließen (C)">
+        <button type="button" className="mode-btn" onClick={onClose} title={withKey("Schließen", "cockpit")}>
           ×
         </button>
       </div>

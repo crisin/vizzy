@@ -6,6 +6,7 @@
 // Never persisted: a restart always comes back as a normal window, so a
 // forgotten overlay cannot hide the app behind its own click-through.
 
+import { keyLabel } from "../keys";
 import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -55,7 +56,9 @@ class OverlayMode {
     this.on = on;
     this.apply();
     for (const fn of this.listeners) fn();
-    this.notify(on ? "Overlay an · Strg+Alt+V beendet · Strg+Alt+↑/↓ Deckkraft" : "Overlay aus");
+    this.notify(
+      on ? `Overlay an · ${keyLabel("overlayOs")} beendet · ${keyLabel("overlayAlpha")} Deckkraft` : "Overlay aus",
+    );
   }
 
   toggle() {

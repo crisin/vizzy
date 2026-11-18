@@ -1,3 +1,4 @@
+import { undoOffers } from "./ui/undo";
 import { useEffect, useReducer, useState } from "react";
 import { GROUP_LABELS, PARAM_SCHEMAS } from "./params";
 import { routing, SOURCE_LABELS, type ListenerSource } from "./listeners";
@@ -20,6 +21,8 @@ export function RoutingModal({
   embedded?: boolean;
 }) {
   const [, bump] = useReducer((n: number) => n + 1, 0);
+  // an undo puts things back from outside this panel
+  useEffect(() => routing.onChange(bump), []);
   const [meters, setMeters] = useState<Map<number, number>>(new Map());
   const dialogRef = useDialogFocus<HTMLDivElement>();
 
@@ -167,7 +170,7 @@ export function RoutingModal({
               type="button"
               className="model-del routing-del"
               onClick={() => {
-                routing.removeListener(l.id);
+                undoOffers.offer(`Listener „${l.name}“ gelöscht`, routing.removeListener(l.id));
                 bump();
               }}
               title="Listener löschen"
@@ -256,7 +259,7 @@ export function RoutingModal({
               type="button"
               className="model-del routing-del"
               onClick={() => {
-                routing.removeAssignment(a.id);
+                undoOffers.offer("Zuordnung gelöscht", routing.removeAssignment(a.id));
                 bump();
               }}
               title="Zuordnung löschen"

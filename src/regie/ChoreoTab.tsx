@@ -6,6 +6,7 @@
 // Cue details: anchored at a time (snapped to the next beat / bar when it
 // plays) or at the n-th section change.
 
+import { undoOffers } from "../ui/undo";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { useAnalysis, type SongAnalysis } from "./analysis";
 import { choreos, sectionAt, useChoreos, useRecording, type Anchor, type Choreo, type Cue, type Snap } from "./choreo";
@@ -262,7 +263,7 @@ function SongEditor({
                 type="button"
                 className="mode-btn danger"
                 onClick={() => {
-                  choreos.remove(choreo.key);
+                  undoOffers.offer(`Choreo mit ${choreo.cues.length} Cues gelöscht`, choreos.remove(choreo.key));
                   setConfirmDel(false);
                 }}
               >
@@ -536,7 +537,7 @@ function CueEditor({
           type="button"
           className="icon-btn danger"
           onClick={() => {
-            choreos.removeCue(choreoKey, cue.id);
+            undoOffers.offer("Cue gelöscht", choreos.removeCue(choreoKey, cue.id));
             onDone();
           }}
           aria-label="Cue löschen"

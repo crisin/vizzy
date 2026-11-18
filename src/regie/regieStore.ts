@@ -156,8 +156,17 @@ class RegieStore {
     this.set({ rules: this.snap.rules.map((r) => (r.id === id ? { ...r, ...patch } : r)) });
   }
 
-  removeRule(id: string) {
+  /** Returns the way back: the rule goes where it was. */
+  removeRule(id: string): () => void {
+    const at = this.snap.rules.findIndex((r) => r.id === id);
+    const gone = this.snap.rules[at];
     this.set({ rules: this.snap.rules.filter((r) => r.id !== id) });
+    return () => {
+      if (!gone || this.snap.rules.some((r) => r.id === id)) return;
+      const rules = [...this.snap.rules];
+      rules.splice(Math.min(at, rules.length), 0, gone);
+      this.set({ rules });
+    };
   }
 
   moveRule(id: string, to: number) {
@@ -187,17 +196,44 @@ class RegieStore {
     this.updatePool(id, { entries: [...p.entries, key] });
   }
 
-  removeFromPool(id: string, key: string) {
+  /** Returns the way back: the entry goes where it was. */
+  removeFromPool(id: string, key: string): () => void {
     const p = this.snap.pools.find((x) => x.id === id);
+    const at = p ? p.entries.indexOf(key) : -1;
     if (p) this.updatePool(id, { entries: p.entries.filter((k) => k !== key) });
+    return () => {
+      const now = this.snap.pools.find((x) => x.id === id);
+      if (at < 0 || !now || now.entries.includes(key)) return;
+      const entries = [...now.entries];
+      entries.splice(Math.min(at, entries.length), 0, key);
+      this.updatePool(id, { entries });
+    };
   }
 
-  /** Deletes the pool and every rule pointing at it. */
-  removePool(id: string) {
+  /** Deletes the pool and every rule pointing at it. Returns the way back,
+   *  rules included. */
+  removePool(id: string): () => void {
+    const poolAt = this.snap.pools.findIndex((p) => p.id === id);
+    const pool = this.snap.pools[poolAt];
+    const points = (r: Rule) => r.target.kind === "pool" && r.target.poolId === id;
+    const rulesBefore = this.snap.rules;
     this.set({
       pools: this.snap.pools.filter((p) => p.id !== id),
-      rules: this.snap.rules.filter((r) => !(r.target.kind === "pool" && r.target.poolId === id)),
+      rules: rulesBefore.filter((r) => !points(r)),
     });
+    return () => {
+      if (!pool || this.snap.pools.some((p) => p.id === id)) return;
+      const pools = [...this.snap.pools];
+      pools.splice(Math.min(poolAt, pools.length), 0, pool);
+      // the rules as they stood, plus whatever was made since
+      const old = new Set(rulesBefore.map((r) => r.id));
+      const now = new Map(this.snap.rules.map((r) => [r.id, r]));
+      const rules = [
+        ...rulesBefore.filter((r) => points(r) || now.has(r.id)).map((r) => now.get(r.id) ?? r),
+        ...this.snap.rules.filter((r) => !old.has(r.id)),
+      ];
+      this.set({ pools, rules });
+    };
   }
 }
 
