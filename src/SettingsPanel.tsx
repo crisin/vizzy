@@ -672,8 +672,11 @@ export function SettingsPanel(props: SettingsPanelProps) {
                 {armed ? "Sicher? Nochmal klicken!" : "Alles zurücksetzen"}
               </button>
               <p className="set-note">
-                Löscht alle Einstellungen, Parameter, Favoriten, eigene Presets
-                und die Modell-Library. Danach startet die App neu.
+                Setzt Einstellungen, Parameter und Favoriten zurück und leert
+                die Bibliotheken für Modelle, Bilder und Morph-Sätze – auch
+                gebackene. Das lässt sich nicht rückgängig machen. Eigene
+                Presets, Tags, Regeln und Choreos bleiben. Danach startet die
+                App neu.
               </p>
             </Field>
             <Field label="Über">

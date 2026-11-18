@@ -196,14 +196,25 @@ class LyricsStore {
   private listeners = new Set<() => void>();
   private behind: number[] = [];
   private saveTimer: number | undefined;
+  /** changes made before lyrics.json was read */
+  private early: Partial<LyricsConfig> | null = null;
   private demoTimer: number | undefined;
 
   constructor() {
     if (inTauri) {
       void listen<Update>("lyrics", (e) => this.ingest(e.payload));
       void invoke<LyricsConfig>("lyrics_config")
-        .then((cfg) => this.set({ cfg: { ...DEFAULT_CONFIG, ...cfg }, loaded: true }))
-        .catch(() => {});
+        .then(
+          (cfg) => this.set({ cfg: { ...DEFAULT_CONFIG, ...cfg }, loaded: true }),
+          // the worker did not answer: carry on with what is here, and say so
+          (e) => this.set({ loaded: true, error: `Lyrics-Einstellungen nicht lesbar: ${e}` }),
+        )
+        .then(() => {
+          // what was changed before the file had been read goes on top of it
+          const early = this.early;
+          this.early = null;
+          if (early) this.configure(early);
+        });
     }
     // a new song: start from a clean window, so the old song's tail does
     // not end up as the new song's first line
@@ -277,6 +288,12 @@ class LyricsStore {
     if (patch.enabled === false) this.set({ lines: [], tentative: "", error: null });
     if (this.snap.demo) {
       this.runDemo();
+      return;
+    }
+    if (!this.snap.loaded) {
+      // lyrics.json has not been read yet: saving now would write the
+      // defaults over it. The change waits for the file.
+      this.early = { ...this.early, ...patch };
       return;
     }
     window.clearTimeout(this.saveTimer);

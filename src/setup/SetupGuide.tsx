@@ -73,7 +73,8 @@ export function SetupGuide({ onTab }: { onTab: (tab: string) => void }) {
   const nh = useNewHelper();
 
   const whisperDone = cfg.server === "custom" || whisperLocal.ready(cfg.localModel);
-  const spotifyDone = sp.connected;
+  // connected, and Spotify actually answers (a 403 leaves the login standing)
+  const spotifyDone = sp.connected && !sp.error;
   const helperDone = !!nh.status.baseUrl && nh.status.hasToken;
   const done = [whisperDone, spotifyDone, helperDone].filter(Boolean).length;
   const appOnly = <p className="set-note">Nur in der App — im Browser läuft eine Demo.</p>;

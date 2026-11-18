@@ -21,6 +21,18 @@ Short, dated notes on what surprised us. Newest first.
 - **A fallback needs a way back.** One failed start put Whisper on the CPU
   for the rest of the session, with no button. Fall back on the second
   failure, forgive on every stop, and offer the retry next to the warning.
+- **An effect that re-attaches forgets.** The reactions kept "I switched
+  layer B on for the refrain" in a closure, and the effect that attached
+  them depended on `randomPreset`, which is new whenever the rotation
+  changes. One star mid-refrain and layer B stayed on. Something with memory
+  attaches once and reaches the current functions through a ref.
+- **"Is one running? Then skip" loses the caller that needed the result.**
+  The takes list skipped a refresh while one was under way, and "song is
+  over" then looked for a file the running read had not seen. Hand out the
+  running promise and read once more after it.
+- **Async results ask what is true now, not what was true at the start.**
+  A bred child, a depth map and a morph set all arrived seconds or minutes
+  later and took over the picture regardless of what had been chosen since.
 - **An independent read finds what the author cannot.** All of the above in
   the new code came from a reviewer that only got the diff, not the
   reasoning. The list of what is still open: `docs/review-2026-11-18.md`.

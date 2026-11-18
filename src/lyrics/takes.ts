@@ -91,7 +91,8 @@ class Takes {
   private snap: TakeEntry[] = inTauri ? [] : DEMO;
   private ui: TakesUi = { busy: {}, errors: {} };
   private listeners = new Set<() => void>();
-  private loading = false;
+  private reading: Promise<void> | null = null;
+  private again = false;
 
   constructor() {
     if (!inTauri) return;
@@ -165,10 +166,29 @@ class Takes {
     for (const fn of this.listeners) fn();
   }
 
-  /** Reads the folder again, newest first. */
-  async refresh() {
-    if (!inTauri || this.loading) return;
-    this.loading = true;
+  /** Reads the folder again, newest first. Whoever asks while a read is
+   *  under way gets one that started after they asked — "song is over"
+   *  often arrives in the middle of one, and its file must be in the list. */
+  refresh(): Promise<void> {
+    if (!inTauri) return Promise.resolve();
+    if (this.reading) {
+      this.again = true;
+      return this.reading;
+    }
+    this.reading = (async () => {
+      try {
+        do {
+          this.again = false;
+          await this.read();
+        } while (this.again);
+      } finally {
+        this.reading = null;
+      }
+    })();
+    return this.reading;
+  }
+
+  private async read() {
     try {
       const files = await invoke<{ name: string }[]>("data_list", { dir: DIR });
       const out: TakeEntry[] = [];
@@ -185,8 +205,6 @@ class Takes {
       this.set(out);
     } catch {
       // the list stays as it was
-    } finally {
-      this.loading = false;
     }
   }
 

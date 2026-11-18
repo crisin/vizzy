@@ -11,7 +11,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { BCVisualizer } from "butterchurn";
 import { getBasePresetKeys } from "butterchurn-presets/presetPackMeta.js";
-import { matchKey, withKey } from "./keys";
+import { keyLabel, matchKey, withKey } from "./keys";
 import { InfoOverlay } from "./ui/InfoOverlay";
 import { overlayMode, useOverlayMode } from "./ui/overlayMode";
 import { LyricsOverlay } from "./lyrics/LyricsOverlay";
@@ -499,6 +499,9 @@ function App() {
   const morphFileRef = useRef<MorphAction | null>(null);
   const [morphSets, setMorphSets] = useState<MorphMeta[]>([]);
   const [selectedMorphId, setSelectedMorphId] = useState<number | null>(null);
+  /** what is chosen now — a bake that took minutes asks before it takes over */
+  const chosenRef = useRef({ image: selectedImageId, morph: selectedMorphId });
+  chosenRef.current = { image: selectedImageId, morph: selectedMorphId };
   const [comfyOpen, setComfyOpen] = tabFlag("comfy");
   const [bakeKind, setBakeKind] = useState<BakeKind>("depth");
   const [comfyUrl, setComfyUrl] = useState(loadComfyUrl);
@@ -922,11 +925,15 @@ function App() {
       const breedP = params.get("milkdrop", "breed");
       if (breedP > 0 && Math.random() < breedP) {
         // a mutated child of the chosen preset instead — probing takes a
-        // moment, the parent stands in if nothing usable comes out
+        // moment, the parent stands in if nothing usable comes out. Whoever
+        // changed the picture in the meantime (a key, a rule, the queue)
+        // keeps it: the child comes too late then.
+        const before = presetKeyRef.current;
         void spawn(nextA, presetLabel(nextA).replace(/^✦ /, ""), (k) => resolvePresetRef.current(k), {
           strength: params.get("milkdrop", "breedStrength"),
           code: params.get("milkdrop", "breedCode") >= 0.5,
         }).then((child) => {
+          if (presetKeyRef.current !== before) return;
           setPresetKey(child ?? nextA);
           if (child) live.lastPick += ` → Zucht ${child.slice(6)}`;
         });
@@ -953,7 +960,9 @@ function App() {
   useEffect(() => {
     if (!choreos.getRec()) return;
     const t = nowPlaying.getSnapshot().track;
-    if (t) choreos.record(t, positionNow(t) ?? 0, presetKey);
+    // a bred child lives in memory only; its parent is what can play again
+    const ref = isBreedKey(presetKey) ? breedChild(presetKey)?.parent : presetKey;
+    if (t && ref) choreos.record(t, positionNow(t) ?? 0, ref);
   }, [presetKey]);
 
   // Regie: rules apply presets/combos on song changes. A picture the
@@ -1405,6 +1414,11 @@ function App() {
     }
     setBakeState({ kind: "running" });
     const started = performance.now();
+    // The result belongs to the picture chosen now. Whether it also goes on
+    // screen depends on what is chosen when it arrives.
+    const atStart = chosenRef.current;
+    const stillChosen = () =>
+      chosenRef.current.image === atStart.image && chosenRef.current.morph === atStart.morph;
     try {
       const record = await getImage(selectedImageId);
       if (!record) throw new Error("Bild ist nicht mehr in der Library");
@@ -1425,12 +1439,17 @@ function App() {
           "image/png",
         );
         if (!updated) throw new Error("Tiefenkarte ließ sich nicht speichern");
-        queueImage(updated); // the scene picks it up on the next frame
+        const shown = stillChosen();
+        if (shown) queueImage(updated); // the scene picks it up on the next frame
         refreshImages();
         const secs = ((performance.now() - started) / 1000).toFixed(1);
         setBakeState({
           kind: "ok",
-          msg: `${Math.round(out[0].byteLength / 1024)} KB in ${secs}s — die Parallax-Szene läuft schon darauf.`,
+          msg: `${Math.round(out[0].byteLength / 1024)} KB in ${secs}s — ${
+            shown
+              ? "die Parallax-Szene läuft schon darauf."
+              : `gespeichert bei „${record.name}“. Inzwischen läuft ein anderes Bild.`
+          }`,
         });
         flog(`[comfy] depth baked for ${record.name} in ${secs}s`);
         return;
@@ -1467,20 +1486,27 @@ function App() {
       );
       const name = `${record.name} ×${frames.length}`;
       const id = await addMorphSet(name, frames, "image/png");
-      setSelectedMorphId(id);
-      queueMorph({
-        name,
-        frames,
-        frameType: "image/png",
-        size: kb * 1024,
-        addedAt: Date.now(),
-      });
+      const shown = stillChosen();
+      if (shown) {
+        setSelectedMorphId(id);
+        queueMorph({
+          name,
+          frames,
+          frameType: "image/png",
+          size: kb * 1024,
+          addedAt: Date.now(),
+        });
+        setScene3d("morph");
+      }
       refreshMorphSets();
-      setScene3d("morph");
       const { cols, rows } = gridFor(frames.length);
       setBakeState({
         kind: "ok",
-        msg: `${frames.length} Varianten in ${secs}s → ${cols}×${rows}-Raster, ${kb} KB. Die Morph-Szene läuft schon darauf.`,
+        msg: `${frames.length} Varianten in ${secs}s → ${cols}×${rows}-Raster, ${kb} KB. ${
+          shown
+            ? "Die Morph-Szene läuft schon darauf."
+            : `Liegt als „${name}“ bei den Morph-Sätzen. Inzwischen ist etwas anderes gewählt.`
+        }`,
       });
       flog(
         `[comfy] ${frames.length} variants baked from ${record.name} in ${secs}s`,
@@ -1694,6 +1720,17 @@ function App() {
     return () => window.clearInterval(id);
   }, [showToast]);
 
+  /** Favourites and the queue hold keys that must still mean something
+   *  after a restart. A bred child does not, until it is kept. */
+  const keepable = useCallback(
+    (key: string) => {
+      if (!isBreedKey(key)) return true;
+      showToast(`Gezüchtetes Preset: erst mit ${keyLabel("rateUp")} behalten`);
+      return false;
+    },
+    [showToast],
+  );
+
   /** + / - while listening. On a bred child, + keeps it as an own preset
    *  and both count for the parent; - also moves on right away. */
   const ratePreset = useCallback(
@@ -1776,6 +1813,11 @@ function App() {
   /** H, the ⋯ menu and the settings switch all come through here */
   // reactions to the singing (Settings → Automatik): picture changes go
   // through the auto-switch, so the Regie keeps the last word
+  // Attached once: it remembers that it switched layer B on for the refrain
+  // and when it last changed the picture, and `randomPreset` is a new
+  // function whenever the rotation changes (a star is enough).
+  const reactHostRef = useRef({ randomPreset, showToast });
+  reactHostRef.current = { randomPreset, showToast };
   useEffect(
     () =>
       attachReactions({
@@ -1783,7 +1825,7 @@ function App() {
           if (modeRef.current === "milkdrop") autoPickRef.current("auto");
         },
         randomPreset: () => {
-          if (modeRef.current === "milkdrop") randomPreset();
+          if (modeRef.current === "milkdrop") reactHostRef.current.randomPreset();
         },
         layerB: (on) => {
           if (modeRef.current !== "milkdrop" || !layerBRef.current.key) return false;
@@ -1791,9 +1833,9 @@ function App() {
           return true;
         },
         isLayerBOn: () => layerBRef.current.enabled && !!layerBRef.current.key,
-        osd: showToast,
+        osd: (msg) => reactHostRef.current.showToast(msg),
       }),
-    [randomPreset, showToast],
+    [],
   );
 
   // overlay mode: the page goes see-through over the desktop (ui/overlayMode)
@@ -1934,6 +1976,7 @@ function App() {
           break;
         case "fav": {
           const k = presetKeyRef.current;
+          if (!keepable(k)) break;
           toggleFavorite(k);
           showToast(favorites.includes(k) ? `☆ ${presetLabel(k)}` : `★ ${presetLabel(k)}`);
           break;
@@ -1967,6 +2010,7 @@ function App() {
           showToast("Queue geleert");
           break;
         case "queueAdd":
+          if (!keepable(presetKeyRef.current)) break;
           queue.add(presetKeyRef.current);
           showToast(`+ Queue: ${presetLabel(presetKeyRef.current)}`);
           break;
@@ -2002,6 +2046,7 @@ function App() {
     drawerTab,
     studioKey,
     ratePreset,
+    keepable,
     presentation,
     favorites,
     layerB,
@@ -2239,7 +2284,9 @@ function App() {
             <button
               type="button"
               className={`icon-btn star-btn ${isFavorite ? "active" : ""}`}
-              onClick={() => toggleFavorite(presetKey)}
+              onClick={() => {
+                if (keepable(presetKey)) toggleFavorite(presetKey);
+              }}
               title={
                 isFavorite
                   ? withKey("Aus Favoriten entfernen", "fav")
