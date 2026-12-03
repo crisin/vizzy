@@ -2,6 +2,21 @@
 
 Short, dated notes on what surprised us. Newest first.
 
+## 2026-12-03 — macOS output selection
+
+- **The Core Audio tap picks the signal.** Selecting an output as the
+  aggregate device's clock still let a global tap capture other outputs.
+  A tone playing through the MacBook speakers came through with BlackHole
+  selected. Use an output-stream tap for an explicitly selected device.
+- **Rust targets belong to a toolchain.** `rustup target add` can succeed
+  while the Tauri CLI still launches Homebrew's Rust and fails to find the
+  Intel standard library. Put rustup's bin directory first for a universal
+  build.
+- **A missing proc-macro crate can be a loader error.** On macOS 27 the
+  release build reported `E0463`, but loading the dylib directly revealed
+  an unaligned link-edit string pool. Keeping build dependencies unstripped
+  avoids the older Rust toolchain bug ([rust-lang/rust#157750](https://github.com/rust-lang/rust/issues/157750)).
+
 ## 2026-11-18 — Review of the whole code base
 
 - **End-to-end tests only cover the loop they drive.** The tempo tests fed
