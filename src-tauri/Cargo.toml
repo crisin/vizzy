@@ -5,6 +5,11 @@ description = "vizzy — audio visualizer"
 authors = ["chris"]
 edition = "2021"
 
+[profile.release.build-override]
+# Older rustc releases can produce misaligned proc-macro dylibs when stripping
+# debug info. macOS 27 refuses to load them (rust-lang/rust#157750).
+strip = "none"
+
 [lib]
 # The `_lib` suffix may seem redundant but it is necessary
 # to make the lib name unique and wouldn't conflict with the bin name.
