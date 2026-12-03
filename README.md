@@ -225,17 +225,11 @@ See [PLAN.md](PLAN.md) for the roadmap.
   less than 40 % or five lines leaves no file. Each take can be sent to
   Lyrics Helper from the list, or by itself when its song is over (never,
   only where Lyrics Helper has no synced lyrics, or always); it lands there
-  next to the song and never replaces lyrics. Takes without a Spotify id
-  stay local.
-  Measured on an RTX 5070: ~200 ms per request, lines appear 1–3 s after
-  they are sung (up to ~10 s after long held notes), German, English,
-  Spanish and fast rap all come out nearly word for word. Whisper invents
-  text over instrumentals and its `no_speech_prob` stays at ~0 there, so
-  the filters are our own (see the module comment).
-  Offline against a file: `VIZZY_LYRICS_FILE=clip.f32 cargo test --lib
-  lyrics_offline -- --ignored --nocapture` (a `.wav` from the log, or raw
-  16 kHz mono f32 — the ffmpeg line is in the test); `VIZZY_LYRICS_TUNING='{"stepMs":300}'`
-  tries other knobs.
+  next to the song and never replaces lyrics. A take without a Spotify id (vizzy is not connected
+  to Spotify itself) goes up with title and artist, and Lyrics Helper finds
+  the song; what it cannot place says why in the list. *Alle hochladen*
+  sends everything that is not there yet. Takes with neither (streams) stay
+  local.
 - **Overlay mode** (`O`, ⋯ menu, Settings → Bedienung): vizzy covers the
   whole monitor, see-through (adjustable opacity) and click-through, always
   on top — the PC stays usable underneath. Optionally only the lyrics

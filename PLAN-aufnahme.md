@@ -37,7 +37,7 @@ kann bisher nur lesen.
    ist eine eigene, kleine Datei pro Song — das Protokoll bekommt nur die
    fehlenden Felder dazu.
 3. **Nur Songs mit Spotify-ID** werden hochgeladen (v1). Twitch, YouTube und
-   Co. bleiben lokal liegen.
+   Co. bleiben lokal liegen. Seit Teil 3 reichen Titel und Künstler.
 4. Upload läuft in Rust (`newhelper.rs`), das Token bleibt dort.
 
 ## Teil 1 · vizzy: Aufnahme pro Song
@@ -159,10 +159,17 @@ Schritt 3 braucht eine Datenbank-Migration auf der Produktionsinstanz
   Aufnahme bleibt privat (pro Nutzer), erst die Übernahme macht sie zum
   geteilten Text.
 
-## Teil 3 · vizzy ohne eigene Spotify-Verbindung (eingeplant, kein Muss)
+## Teil 3 · vizzy ohne eigene Spotify-Verbindung (C1–C3 gebaut, 3.12.2026)
 
-**Stand 3.12.2026:** Teil 1 und 2 sind gebaut, dazu in Lyrics Helper die
-Inbox (`/inbox`) und das Sync-Protokoll (`/inbox/sync`). In der Praxis kommt
+**Gebaut:** C1 (`TakeSongResolver` in Lyrics Helper, Reihenfolge: bekannter
+Song → Hörverlauf → Bibliothek → Spotify-Suche), C2 und C3. Abweichungen vom
+Plan unten: Der bekannte Song steht vorn, damit die Aufnahme dort landet,
+wohin die Song-Abfrage per Titel zeigt; im Hörverlauf gewinnt bei mehreren
+Veröffentlichungen die zeitlich nächste, eine Zeitgrenze gibt es nicht. Offen
+ist C4.
+
+**Ausgangslage:** Teil 1 und 2 waren gebaut, dazu in Lyrics Helper die
+Inbox (`/inbox`) und das Sync-Protokoll (`/inbox/sync`). In der Praxis kam
 trotzdem keine Aufnahme an, wenn vizzy nicht selbst mit Spotify verbunden
 ist: Die `spotifyId` stammt nur aus der Web-API-Verbindung
 (`src/regie/nowPlaying.ts`, `match?.trackId`), ohne sie kennt vizzy nur Titel

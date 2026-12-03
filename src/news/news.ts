@@ -36,6 +36,14 @@ export type NewsEntry = {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "takes-without-spotify",
+    date: "2026-12-03",
+    title: "Aufnahmen ohne Spotify-Verbindung",
+    text: "Aufnahmen gehen jetzt auch dann an Lyrics Helper, wenn vizzy selbst nicht mit Spotify verbunden ist: Lyrics Helper findet den Song über Titel und Künstler. Was schon liegt, schickt „Alle hochladen“ unter der Liste nach; was sich nicht zuordnen lässt, sagt in der Liste, warum.",
+    controls: ["lyrics:takesUpload"],
+    home: { tab: "lyrics", section: "lyrics.takes", label: "Lyrics → Aufnahmen" },
+  },
+  {
     id: "whisper-builtin",
     date: "2026-11-18",
     title: "Whisper ist eingebaut",

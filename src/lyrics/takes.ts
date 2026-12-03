@@ -29,17 +29,35 @@ export type TakeFile = {
   lines: { text: string; startMs: number; endMs: number; repeat: boolean }[];
   /** set by the upload: when it went to Lyrics Helper, with how many lines */
   uploaded?: { at: string; lines: number };
+  /** set by the upload of a take without a Spotify id: how Lyrics Helper
+   *  found the song ("known", "history", "library", "spotify") */
+  matchedBy?: string;
+  /** set by an upload Lyrics Helper could not place: no song for title and artist */
+  unmatched?: { at: string; why: string };
 };
 
-/** Where a take stands with Lyrics Helper. */
-export type TakeState = "local" | "uploaded" | "changed" | "noId";
+/**
+ * Where a take stands with Lyrics Helper. "noSong": nothing to find the song
+ * by — no Spotify id (vizzy is not connected to Spotify) and no title with
+ * artist either (a stream); it stays here. "unmatched": sent without an id,
+ * and Lyrics Helper found no song for title and artist.
+ */
+export type TakeState = "local" | "uploaded" | "changed" | "noSong" | "unmatched";
 
 export function takeState(t: TakeFile): TakeState {
-  if (!t.spotifyId) return "noId";
-  if (!t.uploaded) return "local";
-  // the worker rewrites a take while its song plays, which drops the note;
-  // a different line count means it was edited by hand since
-  return t.uploaded.lines === t.lines.length ? "uploaded" : "changed";
+  if (!t.spotifyId && !(t.title.trim() && t.artist.trim())) return "noSong";
+  if (t.uploaded) {
+    // the worker rewrites a take while its song plays, which drops the note;
+    // a different line count means it was edited by hand since
+    return t.uploaded.lines === t.lines.length ? "uploaded" : "changed";
+  }
+  return !t.spotifyId && t.unmatched ? "unmatched" : "local";
+}
+
+/** Not in Lyrics Helper yet and worth sending — what "upload all" takes. */
+export function waiting(t: TakeFile): boolean {
+  const state = takeState(t);
+  return state === "local" || state === "changed";
 }
 
 export type TakeEntry = {
@@ -85,11 +103,19 @@ const DEMO: TakeEntry[] = [
 ];
 
 /** What the list shows besides the files: uploads under way, what went wrong. */
-export type TakesUi = { busy: Record<string, boolean>; errors: Record<string, string> };
+export type TakesUi = {
+  busy: Record<string, boolean>;
+  errors: Record<string, string>;
+  /** what became of the last finished song's take, and why */
+  last: { title: string; at: string; sent: boolean; why: string } | null;
+  /** "upload all" under way: how far it is */
+  all: { done: number; total: number; sent: number } | null;
+};
 
 class Takes {
   private snap: TakeEntry[] = inTauri ? [] : DEMO;
-  private ui: TakesUi = { busy: {}, errors: {} };
+  private ui: TakesUi = { busy: {}, errors: {}, last: null, all: null };
+  private stopAll = false;
   private listeners = new Set<() => void>();
   private reading: Promise<void> | null = null;
   private again = false;
@@ -108,8 +134,17 @@ class Takes {
     const errors = { ...this.ui.errors };
     if (error) errors[name] = error;
     else delete errors[name];
-    this.ui = { busy: { ...this.ui.busy, [name]: busy }, errors };
+    this.ui = { ...this.ui, busy: { ...this.ui.busy, [name]: busy }, errors };
     for (const fn of this.listeners) fn();
+  }
+
+  /** Notes how the automatic upload of a take ended — in the list and in
+   *  the console, so "why did nothing arrive" has an answer. */
+  private note(take: TakeFile | undefined, name: string, sent: boolean, why: string) {
+    const title = take ? (take.artist ? `${take.artist} – ${take.title}` : take.title) : name;
+    this.ui = { ...this.ui, last: { title, at: new Date().toISOString(), sent, why } };
+    for (const fn of this.listeners) fn();
+    console.info(`[takes] ${title}: ${sent ? "gesendet" : "nicht gesendet"} — ${why}`);
   }
 
   /** Sends a take to Lyrics Helper. The file notes that it went up. */
@@ -128,28 +163,67 @@ class Takes {
       return true;
     } catch (e) {
       this.setUi(name, false, String(e));
+      // an unplaced take says so in its file
+      await this.refresh();
       return false;
     }
+  }
+
+  /**
+   * Sends every take that is not in Lyrics Helper yet, one after the other
+   * (each may cost it a Spotify search). What it cannot place is marked and
+   * left out the next time.
+   */
+  async uploadAll() {
+    if (this.ui.all) return;
+    const names = this.snap.filter((e) => waiting(e.take)).map((e) => e.name);
+    if (names.length === 0) return;
+    this.stopAll = false;
+    let sent = 0;
+    const tell = (done: number) => {
+      this.ui = { ...this.ui, all: { done, total: names.length, sent } };
+      for (const fn of this.listeners) fn();
+    };
+    tell(0);
+    for (const [i, name] of names.entries()) {
+      if (this.stopAll) break;
+      if (await this.upload(name)) sent++;
+      tell(i + 1);
+    }
+    console.info(`[takes] alle hochladen: ${sent} von ${names.length} gesendet`);
+    this.ui = { ...this.ui, all: null };
+    await this.refresh();
+    for (const fn of this.listeners) fn();
+  }
+
+  cancelAll() {
+    this.stopAll = true;
   }
 
   /** A song is over: upload its take if the setting says so. */
   private async done(name: string) {
     await this.refresh();
     const mode = lyrics.getSnapshot().cfg.takesUpload;
-    if (!mode || !newHelper.configured) return;
     const take = this.snap.find((e) => e.name === name)?.take;
-    if (!take?.spotifyId || takeState(take) === "uploaded") return;
+    if (!mode) return this.note(take, name, false, "„An Lyrics Helper senden“ steht auf „Nie“");
+    if (!newHelper.configured) return this.note(take, name, false, "Lyrics Helper ist nicht verbunden");
+    if (!take) return this.note(take, name, false, "die Datei war nicht lesbar");
+    if (takeState(take) === "noSong") return this.note(take, name, false, "weder Spotify-ID noch Titel und Künstler");
+    if (takeState(take) === "uploaded") return;
     if (mode === 1) {
       // only where Lyrics Helper has no synced lyrics yet; when it cannot be
       // asked, the take waits in the list
       try {
         const info = await invoke<NhSongInfo>("newhelper_song", { spotifyId: take.spotifyId, title: take.title, artist: take.artist });
-        if (info.found && (info.lines ?? []).some((l) => l.startMs !== null)) return;
-      } catch {
-        return;
+        if (info.found && (info.lines ?? []).some((l) => l.startMs !== null)) {
+          return this.note(take, name, false, "Lyrics Helper hat schon synchronen Text");
+        }
+      } catch (e) {
+        return this.note(take, name, false, `Lyrics Helper war nicht zu fragen: ${String(e)}`);
       }
     }
-    await this.upload(name);
+    const ok = await this.upload(name);
+    this.note(take, name, ok, ok ? `${take.lines.length} Zeilen` : (this.ui.errors[name] ?? "Fehler beim Hochladen"));
   }
 
   subscribe = (fn: () => void) => {
