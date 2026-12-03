@@ -66,7 +66,7 @@ pub async fn comfy_ping(url: String) -> Result<String, String> {
 }
 
 pub async fn ping(url: &str) -> Result<String, String> {
-    let base = base(&url);
+    let base = base(url);
     let res = client()?
         .get(format!("{base}/system_stats"))
         .send()

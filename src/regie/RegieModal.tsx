@@ -3,6 +3,8 @@
 //   Pools  — curated preset lists a rule can point to
 // Choreos get their own tab in phase 6.
 
+import { keyLabel } from "../keys";
+import { undoOffers } from "../ui/undo";
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useDialogFocus } from "../useDialogFocus";
@@ -236,7 +238,7 @@ function RulesTab({ presetKeys, label, currentKey }: Props) {
       {rules.length === 0 ? (
         <p className="regie-empty">
           Noch keine Regeln. Lege oben eine für den laufenden Song, eine Playlist oder einen Artist an –
-          oder im Cockpit (C) mit einem Klick.
+          oder im Cockpit ({keyLabel("cockpit")}) mit einem Klick.
         </p>
       ) : (
         <ol className="rule-list">
@@ -296,7 +298,9 @@ function RulesTab({ presetKeys, label, currentKey }: Props) {
                 <button
                   type="button"
                   className="icon-btn danger"
-                  onClick={() => regie.removeRule(r.id)}
+                  onClick={() =>
+                    undoOffers.offer(`Regel „${describeMatch(r.match)}“ gelöscht`, regie.removeRule(r.id))
+                  }
                   aria-label="Regel löschen"
                 >
                   ✕
@@ -535,7 +539,9 @@ function PoolsTab({ presetKeys, label, currentKey, onPlay }: Props) {
                     <button
                       type="button"
                       className="icon-btn danger"
-                      onClick={() => regie.removeFromPool(pool.id, e)}
+                      onClick={() =>
+                        undoOffers.offer(`Aus „${pool.name}“ entfernt`, regie.removeFromPool(pool.id, e))
+                      }
                       aria-label="Entfernen"
                     >
                       ✕
@@ -571,7 +577,8 @@ function PoolsTab({ presetKeys, label, currentKey, onPlay }: Props) {
                   type="button"
                   className="mode-btn danger"
                   onClick={() => {
-                    regie.removePool(pool.id);
+                    const back = regie.removePool(pool.id);
+                    undoOffers.offer(`Pool „${pool.name}“ gelöscht`, back);
                     setSel(pools.find((p) => p.id !== pool.id)?.id ?? null);
                     setConfirmDel(false);
                   }}

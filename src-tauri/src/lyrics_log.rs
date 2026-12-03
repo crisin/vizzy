@@ -29,6 +29,48 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const DIR: &str = "lyrics-log";
 
+/// How much recorded audio is kept: about 17 hours at 16 kHz mono. Beyond
+/// that the oldest recordings go. (The settings say so next to the switch.)
+pub const AUDIO_BUDGET: u64 = 2 * 1024 * 1024 * 1024;
+/// How long the day files (.jsonl) are kept.
+const LOG_DAYS: u64 = 90;
+
+/// Which files have to go: recordings from the oldest on until the rest
+/// fits `budget`, and day files older than `LOG_DAYS`. Both kinds carry
+/// their time at the start of the name, so the names sort by age.
+fn surplus(mut files: Vec<(String, u64)>, budget: u64, now_ms: u64) -> Vec<String> {
+    files.sort();
+    let mut out = Vec::new();
+    let mut audio: u64 = files.iter().filter(|(n, _)| n.ends_with(".wav")).map(|(_, s)| s).sum();
+    let oldest_day = iso(now_ms.saturating_sub(LOG_DAYS * 86_400_000))[..10].to_string();
+    for (name, size) in files {
+        if name.ends_with(".wav") {
+            if audio > budget {
+                audio -= size;
+                out.push(name);
+            }
+        } else if name.ends_with(".jsonl") && name.len() == 16 && name[..10] < *oldest_day {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// Keeps the folder within its limits. Called when a new recording starts,
+/// so it never touches the file being written.
+fn prune(dir: &std::path::Path, budget: u64, now_ms: u64) {
+    let Ok(read) = std::fs::read_dir(dir) else { return };
+    let files = read
+        .flatten()
+        .filter_map(|e| Some((e.file_name().into_string().ok()?, e.metadata().ok().filter(|m| m.is_file())?.len())))
+        .collect();
+    for name in surplus(files, budget, now_ms) {
+        if std::fs::remove_file(dir.join(&name)).is_ok() {
+            eprintln!("[vizzy-lyrics] log: removed {name} (over the limit)");
+        }
+    }
+}
+
 /// 0 = off, 1 = lines (song, line, pause), 2 = debug (also every run)
 pub type Level = u8;
 
@@ -114,6 +156,7 @@ impl Log {
         let Some(dir) = self.dir.clone() else { return None };
         if self.audio_song.as_ref() != Some(&self.song) {
             self.audio = None;
+            prune(&dir, AUDIO_BUDGET, now_ms());
             let stamp = iso(now_ms()).replace(['-', ':'], "").replace('T', "_");
             let name = match &self.song {
                 Some(s) => format!("{} {}.wav", &stamp[..15], file_safe(s)),
@@ -224,6 +267,39 @@ mod tests {
         assert_eq!(iso(1_794_686_592_345), "2026-11-14T20:03:12.345Z");
         assert_eq!(iso(951_782_400_000), "2000-02-29T00:00:00.000Z");
         assert_eq!(file_safe("AC/DC – Thunder: Struck?"), "AC_DC _ Thunder_ Struck_");
+    }
+
+    #[test]
+    fn the_oldest_recordings_go_first_and_only_as_many_as_needed() {
+        let f = |n: &str, s: u64| (n.to_string(), s);
+        let now = 1_795_000_000_000; // 2026-11-18
+        let files = vec![
+            f("20261116_230000 B.wav", 40),
+            f("20261114_220000 A.wav", 40),
+            f("20261118_010000 C.wav", 40),
+            f("2026-11-18.jsonl", 999),
+            f("2026-01-02.jsonl", 999),
+            f("notes.txt", 999),
+        ];
+        // 120 of audio, room for 100: the oldest one goes, that is enough
+        assert_eq!(surplus(files.clone(), 100, now), ["2026-01-02.jsonl", "20261114_220000 A.wav"]);
+        // within the budget nothing is touched but the old day file
+        assert_eq!(surplus(files.clone(), 120, now), ["2026-01-02.jsonl"]);
+        // other files in the folder are nobody's business
+        assert!(!surplus(files, 0, now).contains(&"notes.txt".to_string()));
+    }
+
+    #[test]
+    fn pruning_removes_files_for_real() {
+        let dir = std::env::temp_dir().join(format!("vizzy-lyrics-prune-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in ["20261114_220000 A.wav", "20261116_230000 B.wav"] {
+            std::fs::write(dir.join(n), [0u8; 60]).unwrap();
+        }
+        prune(&dir, 100, now_ms());
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        assert_eq!(left, ["20261116_230000 B.wav"]);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

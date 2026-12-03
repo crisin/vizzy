@@ -1,6 +1,6 @@
 import type { RefObject } from "react";
 import { useDialogFocus } from "./useDialogFocus";
-import { KEYS, type KeyScope } from "./keys";
+import { KEYS, keyLabel, type KeyScope } from "./keys";
 
 const GROUPS: { title: string; scope: KeyScope }[] = [
   { title: "Überall", scope: "global" },
@@ -68,7 +68,8 @@ export function HelpPanel({
       </p>
       <p className="help-tip">
         Tipp: Bewege die Maus oder drücke eine Taste, um die Steuerung wieder
-        einzublenden. Im Präsentationsmodus (H) bleibt sie weg — dann holt H
+        einzublenden. Im Präsentationsmodus ({keyLabel("presentation")}) bleibt sie weg — dann holt{" "}
+        {keyLabel("presentation")}{" "}
         oder jede Taste, die ein Panel öffnet, sie zurück.
       </p>
     </>

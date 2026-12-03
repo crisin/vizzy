@@ -2,6 +2,7 @@
 // Drag to reorder, ✕ to drop, ▶ to play the next one now.
 // Keys: Q queue the running picture · N next now · Shift+Q clear.
 
+import { keyLabel, withKey } from "../keys";
 import { useState } from "react";
 import { director } from "./director";
 import { queue, useQueue } from "./queue";
@@ -36,8 +37,8 @@ export function QueueBar({ label, autoSwitch }: Props) {
           type="button"
           className="mode-btn"
           onClick={() => director.playNextQueued()}
-          title="Nächsten Eintrag sofort (N)"
-          aria-keyshortcuts="N"
+          title={withKey("Nächsten Eintrag sofort", "queueNext")}
+          aria-keyshortcuts={keyLabel("queueNext")}
         >
           ▶ jetzt
         </button>
@@ -45,8 +46,8 @@ export function QueueBar({ label, autoSwitch }: Props) {
           type="button"
           className="mode-btn"
           onClick={() => queue.clear()}
-          title="Queue leeren (Shift+Q)"
-          aria-keyshortcuts="Shift+Q"
+          title={withKey("Queue leeren", "queueClear")}
+          aria-keyshortcuts={keyLabel("queueClear")}
         >
           leeren
         </button>

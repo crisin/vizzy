@@ -1,3 +1,4 @@
+import { keyLabel, withKey } from "./keys";
 import {
   useEffect,
   useReducer,
@@ -264,7 +265,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
         <span className="set-label">
           Preset automatisch wechseln
           <small className="set-hint">
-            Wechselt im Takt, frühestens nach der Wartezeit unten · Taste A
+            Wechselt im Takt, frühestens nach der Wartezeit unten · Taste {keyLabel("auto")}
           </small>
         </span>
       </label>
@@ -297,7 +298,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
         <span className="set-label">
           Präsentationsmodus
           <small className="set-hint">
-            Leiste und Mauszeiger bleiben weg, Tasten wirken weiter. Taste H
+            Leiste und Mauszeiger bleiben weg, Tasten wirken weiter. Taste {keyLabel("presentation")}{" "}
             schaltet zurück, ebenso jede Taste, die ein Panel öffnet.
           </small>
         </span>
@@ -311,10 +312,10 @@ export function SettingsPanel(props: SettingsPanelProps) {
           onChange={(e) => props.onOverlay(e.target.checked)}
         />
         <span className="set-label">
-          Overlay-Modus (O)
+          {withKey("Overlay-Modus", "overlay")}
           <small className="set-hint">
             vizzy liegt durchsichtig über dem ganzen Bildschirm, Klicks gehen zu den
-            Fenstern darunter. Raus nur mit Strg+Alt+V — vizzy hat dann keinen Fokus.
+            Fenstern darunter. Raus nur mit {keyLabel("overlayOs")} — vizzy hat dann keinen Fokus.
           </small>
         </span>
       </label>
@@ -328,7 +329,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
         />
         <span className="set-label">
           Tempo-Anzeige (BPM)
-          <small className="set-hint">Dauerhaft oben in der Leiste · Taste I blendet das Tempo kurz ein</small>
+          <small className="set-hint">Dauerhaft oben in der Leiste · Taste {keyLabel("info")} blendet das Tempo kurz ein</small>
         </span>
       </label>
     ),
@@ -341,7 +342,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
         />
         <span className="set-label">
           Diagnose & Frequenz-Analyse
-          <small className="set-hint">Taste D</small>
+          <small className="set-hint">Taste {keyLabel("debug")}</small>
         </span>
       </label>
     ),
@@ -598,7 +599,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
             {!props.milkdropAvailable && (
               <p className="set-note drawer-inactive-note">
                 Der Auto-Wechsel wählt Milkdrop-Presets — er wirkt, sobald
-                Milkdrop läuft (Taste 5).
+                Milkdrop läuft (oben in der Leiste).
               </p>
             )}
             <Field label="Auto-Wechsel">
@@ -608,8 +609,8 @@ export function SettingsPanel(props: SettingsPanelProps) {
             <ParamGroup group="milkdrop" title="Wann und wohin gewechselt wird" onChanged={bump} />
             <ParamGroup group="react" onChanged={bump} />
             <p className="set-note">
-              Favoriten und eigene Presets verwaltest du in der Library (L), Regeln
-              pro Song oder Playlist in der Regie (G).
+              Favoriten und eigene Presets verwaltest du in der Library ({keyLabel("library")}), Regeln
+              pro Song oder Playlist in der Regie ({keyLabel("regie")}).
             </p>
           </>
         )}
@@ -672,8 +673,11 @@ export function SettingsPanel(props: SettingsPanelProps) {
                 {armed ? "Sicher? Nochmal klicken!" : "Alles zurücksetzen"}
               </button>
               <p className="set-note">
-                Löscht alle Einstellungen, Parameter, Favoriten, eigene Presets
-                und die Modell-Library. Danach startet die App neu.
+                Setzt Einstellungen, Parameter und Favoriten zurück und leert
+                die Bibliotheken für Modelle, Bilder und Morph-Sätze – auch
+                gebackene. Das lässt sich nicht rückgängig machen. Eigene
+                Presets, Tags, Regeln und Choreos bleiben. Danach startet die
+                App neu.
               </p>
             </Field>
             <Field label="Über">

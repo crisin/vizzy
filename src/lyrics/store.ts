@@ -20,6 +20,10 @@ const inTauri = "__TAURI_INTERNALS__" in window;
 /** Mirrors `lyrics::Config` (flat, camelCase). */
 export type LyricsConfig = {
   enabled: boolean;
+  /** "builtin": vizzy's own Whisper (whisperLocal.ts); "custom": the server at `url` */
+  server: string;
+  /** which model the built-in Whisper loads */
+  localModel: string;
   url: string;
   language: string;
   model: string;
@@ -48,6 +52,8 @@ export type LyricsConfig = {
 
 export const DEFAULT_CONFIG: LyricsConfig = {
   enabled: false,
+  server: "builtin",
+  localModel: "standard",
   url: "http://127.0.0.1:8178",
   language: "auto",
   model: "",
@@ -190,14 +196,25 @@ class LyricsStore {
   private listeners = new Set<() => void>();
   private behind: number[] = [];
   private saveTimer: number | undefined;
+  /** changes made before lyrics.json was read */
+  private early: Partial<LyricsConfig> | null = null;
   private demoTimer: number | undefined;
 
   constructor() {
     if (inTauri) {
       void listen<Update>("lyrics", (e) => this.ingest(e.payload));
       void invoke<LyricsConfig>("lyrics_config")
-        .then((cfg) => this.set({ cfg: { ...DEFAULT_CONFIG, ...cfg }, loaded: true }))
-        .catch(() => {});
+        .then(
+          (cfg) => this.set({ cfg: { ...DEFAULT_CONFIG, ...cfg }, loaded: true }),
+          // the worker did not answer: carry on with what is here, and say so
+          (e) => this.set({ loaded: true, error: `Lyrics-Einstellungen nicht lesbar: ${e}` }),
+        )
+        .then(() => {
+          // what was changed before the file had been read goes on top of it
+          const early = this.early;
+          this.early = null;
+          if (early) this.configure(early);
+        });
     }
     // a new song: start from a clean window, so the old song's tail does
     // not end up as the new song's first line
@@ -271,6 +288,12 @@ class LyricsStore {
     if (patch.enabled === false) this.set({ lines: [], tentative: "", error: null });
     if (this.snap.demo) {
       this.runDemo();
+      return;
+    }
+    if (!this.snap.loaded) {
+      // lyrics.json has not been read yet: saving now would write the
+      // defaults over it. The change waits for the file.
+      this.early = { ...this.early, ...patch };
       return;
     }
     window.clearTimeout(this.saveTimer);

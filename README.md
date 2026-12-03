@@ -165,9 +165,21 @@ See [PLAN.md](PLAN.md) for the roadmap.
   the captured audio itself, and the stage shows it as subtitles. `src-tauri/src/lyrics.rs` sends
   a sliding window (up to 12 s) to the server every half second; a line
   counts once two runs agree on it, everything newer is the tentative tail.
-  Server: `cd tools/whisper-server && docker compose up -d` (whisper.cpp
-  with CUDA, `large-v3-turbo`, port 8178). Settings → *Lyrics* has the
-  switch, the server address with a connection test, language and prompt,
+  **Built-in Whisper** (`src-tauri/src/whisper_local.rs`, `PLAN-whisper.md`):
+  Settings → *Lyrics* → *Whisper einrichten* downloads whisper.cpp's server
+  (a Vulkan build, so any GPU vendor; 46 MB) and a model (`large-v3-turbo`,
+  1.6 GB, or its `q5_0` quantisation, 0.57 GB) into
+  `<app_local_data>/whisper/`, checked by SHA-256; vizzy then starts the
+  server on a free local port whenever lyrics are on, restarts it if it
+  dies and stops it a minute after lyrics go off. Measured on an RTX 5070:
+  ~180 ms per request, ready 2 s after the start. Windows x64 only so
+  far; elsewhere the settings say so and the own server remains. The build comes from
+  `tools/whisper-server/build-win.ps1`.
+  **Own server** instead: `cd tools/whisper-server && docker compose up -d`
+  (whisper.cpp with CUDA, port 8178), or anything OpenAI-compatible; a
+  `lyrics.json` from before the built-in server keeps using its own.
+  Settings → *Lyrics* has the
+  switch, built-in or own server (address with a connection test), language and prompt,
   how the text looks (position, size, lines, style, animation, fade-out,
   loudness pulse, a stats line) and every engine knob (step, window,
   agreement, silence, filters), with three profiles (*Schnell*,
@@ -213,17 +225,11 @@ See [PLAN.md](PLAN.md) for the roadmap.
   less than 40 % or five lines leaves no file. Each take can be sent to
   Lyrics Helper from the list, or by itself when its song is over (never,
   only where Lyrics Helper has no synced lyrics, or always); it lands there
-  next to the song and never replaces lyrics. Takes without a Spotify id
-  stay local.
-  Measured on an RTX 5070: ~200 ms per request, lines appear 1–3 s after
-  they are sung (up to ~10 s after long held notes), German, English,
-  Spanish and fast rap all come out nearly word for word. Whisper invents
-  text over instrumentals and its `no_speech_prob` stays at ~0 there, so
-  the filters are our own (see the module comment).
-  Offline against a file: `VIZZY_LYRICS_FILE=clip.f32 cargo test --lib
-  lyrics_offline -- --ignored --nocapture` (a `.wav` from the log, or raw
-  16 kHz mono f32 — the ffmpeg line is in the test); `VIZZY_LYRICS_TUNING='{"stepMs":300}'`
-  tries other knobs.
+  next to the song and never replaces lyrics. A take without a Spotify id (vizzy is not connected
+  to Spotify itself) goes up with title and artist, and Lyrics Helper finds
+  the song; what it cannot place says why in the list. *Alle hochladen*
+  sends everything that is not there yet. Takes with neither (streams) stay
+  local.
 - **Overlay mode** (`O`, ⋯ menu, Settings → Bedienung): vizzy covers the
   whole monitor, see-through (adjustable opacity) and click-through, always
   on top — the PC stays usable underneath. Optionally only the lyrics
@@ -271,6 +277,11 @@ Three levels, three kinds of window (see [PLAN-ux.md](PLAN-ux.md)):
   control by its name or explanation and shows it right there, adjustable,
   under a link to its fixed place (also parameters of scenes that are not
   running). Esc clears the field.
+- **Einrichtung** — at the top of *Aktuell*: Whisper, Spotify and Lyrics
+  Helper with their state, each the same block as at its fixed place
+  (`src/setup/SetupGuide.tsx`). A fresh install points to it once, on the
+  stage. The walk-through for people who just want to use vizzy is
+  [docs/erste-schritte.md](docs/erste-schritte.md).
 - **Aktuell** — the first settings tab: what is new, newest first and by
   day, each entry with the controls it brought (live, the same controls as
   at their fixed place) and a link that opens that place. A dot on ⚙ and on

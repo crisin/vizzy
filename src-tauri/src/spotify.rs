@@ -113,12 +113,32 @@ pub fn new() -> Shared {
     })
 }
 
+/// Playlist names kept: the picker alone brings up to 500.
+const NAMES_MAX: usize = 2000;
+
 enum Fail {
     /// no tokens / refresh token revoked — needs the user
     Disconnected,
     /// 429, seconds to wait
     Rate(u64),
+    /// 403: Spotify knows the account and says no. It stays that way until
+    /// somebody changes something at Spotify, so the user has to see it.
+    Forbidden(String),
     Other(String),
+}
+
+/// What a 403 means for the person in front of the screen. A Spotify app in
+/// development mode only serves the accounts its owner has entered.
+fn forbidden_hint(body: &str) -> String {
+    if body.contains("not registered") {
+        "Spotify lehnt ab: Dieses Konto ist für die Spotify-App nicht freigeschaltet. \
+         Wem die Client-ID gehört, trägt es im Spotify-Dashboard unter „User Management“ ein."
+            .into()
+    } else {
+        "Spotify lehnt ab (403). Meist ist das Konto für die Spotify-App nicht freigeschaltet \
+         (Spotify-Dashboard, „User Management“). Sonst: trennen und neu verbinden."
+            .into()
+    }
 }
 
 impl From<reqwest::Error> for Fail {
@@ -183,6 +203,16 @@ impl Spotify {
             redirect_uri: REDIRECT_URI,
             error: self.error.lock().unwrap().clone(),
         }
+    }
+
+    /// Remembers what a playlist is called. The names can be asked for again
+    /// at any time, so a full table simply starts over.
+    fn note_name(&self, uri: &str, name: Option<String>) {
+        let mut names = self.names.lock().unwrap();
+        if names.len() >= NAMES_MAX && !names.contains_key(uri) {
+            names.clear();
+        }
+        names.insert(uri.to_string(), name);
     }
 
     fn set_error(&self, e: Option<String>) {
@@ -282,6 +312,11 @@ impl Spotify {
                         .unwrap_or(30);
                     return Err(Fail::Rate(wait.max(1)));
                 }
+                403 => {
+                    let body = res.text().await.unwrap_or_default();
+                    eprintln!("[vizzy-spotify] GET {url} → 403: {body}");
+                    return Err(Fail::Forbidden(forbidden_hint(&body)));
+                }
                 s => {
                     let body = res.text().await.unwrap_or_default();
                     return Err(Fail::Other(format!("GET {url} → {s}: {body}")));
@@ -307,7 +342,7 @@ impl Spotify {
             _ => None,
         };
         // also cache misses (a playlist we may not read) — no re-asking every poll
-        self.names.lock().unwrap().insert(uri.to_string(), name.clone());
+        self.note_name(uri, name.clone());
         name
     }
 
@@ -426,6 +461,17 @@ pub fn spawn(app: tauri::AppHandle, sp: Shared) {
                     sp.emit_status(&app);
                     continue;
                 }
+                Err(Fail::Forbidden(hint)) => {
+                    // "verbunden" would be a lie: nothing will arrive
+                    let news = sp.error.lock().unwrap().as_deref() != Some(hint.as_str());
+                    if news {
+                        sp.set_error(Some(hint));
+                        *sp.last.lock().unwrap() = None;
+                        let _ = app.emit("spotify", Option::<SpotifyNow>::None);
+                        sp.emit_status(&app);
+                    }
+                    60
+                }
                 Err(Fail::Other(e)) => {
                     eprintln!("[vizzy-spotify] {e}");
                     15
@@ -507,11 +553,12 @@ pub async fn spotify_playlists(sp: tauri::State<'_, Shared>) -> Result<Vec<Playl
             Ok(None) => break,
             Err(Fail::Disconnected) => return Err("Spotify nicht verbunden".into()),
             Err(Fail::Rate(s)) => return Err(format!("Spotify-Limit, in {s} s nochmal")),
+            Err(Fail::Forbidden(hint)) => return Err(hint),
             Err(Fail::Other(e)) => return Err(e),
         };
         for p in v["items"].as_array().into_iter().flatten() {
             let (Some(uri), Some(name)) = (p["uri"].as_str(), p["name"].as_str()) else { continue };
-            sp.names.lock().unwrap().insert(uri.to_string(), Some(name.to_string()));
+            sp.note_name(uri, Some(name.to_string()));
             out.push(PlaylistInfo {
                 uri: uri.to_string(),
                 name: name.to_string(),
@@ -678,6 +725,16 @@ fn wait_for_callback(listener: std::net::TcpListener, state: &str, sp: &Shared) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_403_says_what_to_do_about_it() {
+        // what Spotify sends for an account the app's owner has not entered
+        let known = forbidden_hint("User not registered in the Developer Dashboard");
+        assert!(known.contains("nicht freigeschaltet") && known.contains("User Management"));
+        // anything else still names the usual cause
+        let other = forbidden_hint(r#"{"error":{"status":403,"message":"Forbidden"}}"#);
+        assert!(other.contains("403") && other.contains("User Management"));
+    }
 
     #[test]
     fn pkce_challenge_matches_rfc7636() {

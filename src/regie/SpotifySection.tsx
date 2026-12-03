@@ -41,6 +41,10 @@ export function SpotifySection() {
             </li>
             <li>Die Client-ID hier einfügen:</li>
           </ol>
+          <span className="cockpit-dim">
+            Oder die Client-ID von jemandem eintragen, der dich in seiner Spotify-App unter „User Management“
+            freigeschaltet hat — dann entfallen Schritt 1 und 2.
+          </span>
           <form
             className="cockpit-row"
             onSubmit={(e) => {

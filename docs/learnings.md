@@ -2,6 +2,147 @@
 
 Short, dated notes on what surprised us. Newest first.
 
+## 2026-11-18 — Review of the whole code base
+
+- **End-to-end tests only cover the loop they drive.** The tempo tests fed
+  the analyzer sample by sample and published after each; the Windows
+  capture loop published once per packet and reset the hop counter. With
+  480-frame packets that is a frame every 960 samples (98 instead of 184 in
+  two seconds) while everything downstream counts time in hops of 512. The
+  loop now calls the same `feed` the test does, and a test runs six packet
+  sizes. Not measured: what packets the real devices deliver.
+- **A name filter is not a secret store.** `store::resolve` kept paths
+  inside the data directory, but `spotify.json` lives there too — and
+  `./x.json` or a trailing dot went through the check. Names are now
+  validated per segment, and the token files are refused by name.
+- **"Reset on success" hides crash loops.** The restart counter went back to
+  zero the moment the server answered, so one that died on its first real
+  request reloaded 1.6 GB forever. Success is "stayed up for a minute".
+- **A fallback needs a way back.** One failed start put Whisper on the CPU
+  for the rest of the session, with no button. Fall back on the second
+  failure, forgive on every stop, and offer the retry next to the warning.
+- **An effect that re-attaches forgets.** The reactions kept "I switched
+  layer B on for the refrain" in a closure, and the effect that attached
+  them depended on `randomPreset`, which is new whenever the rotation
+  changes. One star mid-refrain and layer B stayed on. Something with memory
+  attaches once and reaches the current functions through a ref.
+- **"Is one running? Then skip" loses the caller that needed the result.**
+  The takes list skipped a refresh while one was under way, and "song is
+  over" then looked for a file the running read had not seen. Hand out the
+  running promise and read once more after it.
+- **Async results ask what is true now, not what was true at the start.**
+  A bred child, a depth map and a morph set all arrived seconds or minutes
+  later and took over the picture regardless of what had been chosen since.
+- **A lost WebGL context throws nothing.** Draw calls turn into no-ops and
+  the picture stays black, so a `try`/`catch` around `render` never sees
+  it. Ask `gl.isContextLost()` each frame (Butterchurn keeps its context on
+  an internal canvas as `viz.gl`), throw the visualizer away and build a new
+  one. `WEBGL_lose_context` lets you try that from devtools: `__md.gl`.
+- **"Failed" as a boolean is a decision for the whole evening.** `bcFailed`
+  and `viz3dFailed` were set once and never cleared. A retry with growing
+  pauses costs nothing and survives a GPU that is gone for ten seconds.
+- **A loopback stream on the old default device does not fail, it goes
+  quiet.** Plugging in headphones leaves the speakers in place, silent.
+  WASAPI only errors when the device disappears. Compare the default
+  device's id once a second while following the default.
+- **Undoing a mode is not a chain of `?`.** Leaving the overlay stopped at
+  the first failed window call — and the first call was the one that makes
+  the window clickable again. Try every step, return only the error that
+  matters, and keep the saved state when that one fails so a second
+  keypress can try again.
+- **A thread that panics takes its mutex with it.** `catch_unwind` around
+  the capture loop keeps the thread, but a lock held at that moment stays
+  poisoned and every reader's `unwrap` panics from then on. For plain data
+  (`Vec<f32>`), take the guard out of the `PoisonError`.
+- **A remove that returns its undo.** `removeRule(id): () => void` — the
+  store knows what it took out and where it sat, so it is the one to put it
+  back; the UI only says "gelöscht" and hands the closure to `undoOffers`.
+  The closure checks that the thing is still gone and merges with what
+  changed since, instead of restoring a snapshot over newer edits.
+- **A copied key label is wrong sooner or later.** Moving fifteen labels to
+  `keys.ts` turned up one that already was: "Taste Shift+B" under the
+  layer B switch, which is toggled with B.
+- **An undo stack needs a deadline per entry, not one timer.** Restarting
+  the timer on every deletion would keep the first offer on screen past its
+  own eight seconds — and a Whisper model is really removed after 8.5 s,
+  so its "Rückgängig" would bring back nothing. Each entry expires on its
+  own; the stack takes `now` as an argument, which is what makes it
+  testable in plain Node (`src/ui/undo.test.ts`).
+- **Time as `f32` runs out after a day.** 24 bits: 7.8 ms per step after
+  18 hours, more than a hop after 36. Widening every time variable to
+  `f64` touches the whole grid code; letting the clock start over every
+  ten minutes and moving the four kept points in time with it
+  (`Phrasing::rebase`) touches four lines and is easy to prove equal.
+- **`RandomState` is not a random number generator.** The bridge token was
+  the clock hashed with a per-process seed. Secrets come from `getrandom`.
+- **Read what you need to decide, decide, then read the rest.** The bridge
+  read up to 8 MB of body before looking at the token. Split out as
+  `read_request` over any `BufRead`, the order is testable with a `Cursor`
+  — no socket and no app needed.
+- **A cache with a TTL still grows if nothing sweeps it.** The Lyrics
+  Helper cache checked the age on read and never removed an entry; a key
+  that is not asked for again stays for good. Sweep on insert.
+- **A content-hashed cache key needs a collector.** Preview pictures are
+  keyed by preset content, so every edit left the old picture behind.
+  Deleting "what no current key asks for" is only safe once every preset
+  resolved — while the pack is still loading, everything looks unwanted.
+- **Recorded audio is 115 MB an hour.** The lyrics log held 157 MB after
+  five evenings. It has a budget now (2 GB, oldest first), and the switch
+  that turns recording on says so.
+- **Measure before tuning a render loop.** The review listed per-frame
+  allocations and string-built parameter lookups as a speed problem. One
+  frame of script costs 0.35–1.0 ms of a 16.7 ms budget, a slider move with
+  a full re-render 0.4 ms. Nothing was changed. (Wrap
+  `requestAnimationFrame` and time the callback; it works even where the
+  frame rate itself is throttled.)
+- **A CSP for Butterchurn needs `unsafe-eval`.** Presets are code and run
+  through `new Function`. What the policy still buys: no foreign scripts,
+  pictures or connections. Tauri applies it to the built app only; to try
+  it earlier, build the frontend with the policy as a `<meta>` tag and open
+  it in a browser (`built` in `.claude/launch.json`).
+- **A list that needs names should not load files.** `getAll()` on a store
+  whose records carry their bytes reads all of them. `getAllKeys()` plus a
+  small self-repairing cache of what the list shows does the same job
+  without a schema change in the main database.
+- **An independent read finds what the author cannot.** All of the above in
+  the new code came from a reviewer that only got the diff, not the
+  reasoning. The list of what is still open: `docs/review-2026-11-18.md`.
+
+## 2026-11-18 — Whisper built in
+
+- **Vulkan is as fast as CUDA here.** whisper.cpp v1.9.5 with Vulkan on the
+  RTX 5070: 165–180 ms per request (median, two songs from the log), against
+  ~200 ms with the CUDA Docker image measured earlier. One build for every
+  GPU vendor is enough; no CUDA variant.
+- **The quantised model saves memory, not time.** `large-v3-turbo-q5_0`
+  took 213 ms (slower than the full model) and committed fewer lines on the
+  same song; it needs ~0.8 GB of VRAM instead of ~1.8 GB. It is the choice
+  for small cards, not for slow ones.
+- **The CPU is no fallback for live lyrics.** `--no-gpu`: 18 s per request
+  with turbo-q5, 1.2 s with `base` (and its text is poor). The settings say
+  so instead of offering a CPU model.
+- **Nobody upstream ships the build we need.** whisper.cpp's releases have
+  CPU and CUDA 11.8/12.4 for Windows x64 — no Vulkan, no CUDA 13 (RTX 50xx),
+  no server for macOS. Hence `tools/whisper-server/build-win.ps1`.
+- **"Static" still wanted a DLL.** With OpenMP on, the exe imports
+  `VCOMP140.DLL` (the VC++ redistributable), which a fresh Windows lacks.
+  `-DGGML_OPENMP=OFF` leaves `vulkan-1.dll` as the only import beyond the
+  system. `ldd` in Git Bash shows it.
+- **A child process needs a job object to die with its parent.** Killing
+  vizzy hard leaves a plain child running (and holding 2 GB of VRAM).
+  `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` on a job whose handle we never close
+  ends it whenever vizzy ends, crash included — checked with `taskkill /F`.
+- **Keep the downloader free of the app handle.** `fetch` takes a progress
+  closure, so resume (`Range`), hash check and cancel run as plain unit tests
+  against a ten-line TCP stand-in.
+- **A new default must not move people who set things up.** `lyrics.json`
+  without the new `server` key means "own server"; only a missing file
+  starts with the built-in one. With serde's container default the key would
+  silently have become `builtin`.
+- **Onboarding without a second UI.** The setup list is the cockpit's and
+  the Lyrics tab's own components next to a done/open mark — the same shop
+  window idea as the news tab.
+
 ## 2026-11-17 — "Aktuell": news with live controls
 
 - **"One place per function" survives a second view if the control is one

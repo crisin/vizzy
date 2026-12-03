@@ -11,10 +11,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { BCVisualizer } from "butterchurn";
 import { getBasePresetKeys } from "butterchurn-presets/presetPackMeta.js";
-import { matchKey, withKey } from "./keys";
+import { keyLabel, matchKey, withKey } from "./keys";
+import { undoOffers, useUndo } from "./ui/undo";
+import { contextLost, NOTICE_LOST, NOTICE_STUCK, renderNotice, Retry } from "./render/recover";
 import { InfoOverlay } from "./ui/InfoOverlay";
 import { overlayMode, useOverlayMode } from "./ui/overlayMode";
 import { LyricsOverlay } from "./lyrics/LyricsOverlay";
+import { SetupHint } from "./setup/SetupGuide";
 import { LyricsSettings } from "./lyrics/LyricsSettings";
 import { useUnseenNews } from "./news/news";
 import { lyrics } from "./lyrics/store";
@@ -498,6 +501,9 @@ function App() {
   const morphFileRef = useRef<MorphAction | null>(null);
   const [morphSets, setMorphSets] = useState<MorphMeta[]>([]);
   const [selectedMorphId, setSelectedMorphId] = useState<number | null>(null);
+  /** what is chosen now — a bake that took minutes asks before it takes over */
+  const chosenRef = useRef({ image: selectedImageId, morph: selectedMorphId });
+  chosenRef.current = { image: selectedImageId, morph: selectedMorphId };
   const [comfyOpen, setComfyOpen] = tabFlag("comfy");
   const [bakeKind, setBakeKind] = useState<BakeKind>("depth");
   const [comfyUrl, setComfyUrl] = useState(loadComfyUrl);
@@ -692,25 +698,11 @@ function App() {
   );
 
   /* ---- undo for deletions: delete right away, offer to take it back ---- */
-  const [undo, setUndo] = useState<{ msg: string; run: () => void } | null>(null);
-  const undoTimer = useRef(0);
-  const undoRef = useRef<(() => void) | null>(null);
-  const offerUndo = useCallback((msg: string, run: () => void) => {
-    window.clearTimeout(undoTimer.current);
-    undoRef.current = run;
-    setUndo({ msg, run });
-    undoTimer.current = window.setTimeout(() => {
-      undoRef.current = null;
-      setUndo(null);
-    }, 8000);
-  }, []);
-  const runUndo = useCallback(() => {
-    window.clearTimeout(undoTimer.current);
-    const run = undoRef.current;
-    undoRef.current = null;
-    setUndo(null);
-    run?.();
-  }, []);
+  // The offers stack (ui/undo.ts): a second deletion does not make the first
+  // one final. App only shows the newest.
+  const undo = useUndo();
+  const offerUndo = undoOffers.offer;
+  const runUndo = undoOffers.undo;
 
   const removeUserPreset = useCallback(
     (name: string) => {
@@ -921,11 +913,15 @@ function App() {
       const breedP = params.get("milkdrop", "breed");
       if (breedP > 0 && Math.random() < breedP) {
         // a mutated child of the chosen preset instead — probing takes a
-        // moment, the parent stands in if nothing usable comes out
+        // moment, the parent stands in if nothing usable comes out. Whoever
+        // changed the picture in the meantime (a key, a rule, the queue)
+        // keeps it: the child comes too late then.
+        const before = presetKeyRef.current;
         void spawn(nextA, presetLabel(nextA).replace(/^✦ /, ""), (k) => resolvePresetRef.current(k), {
           strength: params.get("milkdrop", "breedStrength"),
           code: params.get("milkdrop", "breedCode") >= 0.5,
         }).then((child) => {
+          if (presetKeyRef.current !== before) return;
           setPresetKey(child ?? nextA);
           if (child) live.lastPick += ` → Zucht ${child.slice(6)}`;
         });
@@ -952,7 +948,9 @@ function App() {
   useEffect(() => {
     if (!choreos.getRec()) return;
     const t = nowPlaying.getSnapshot().track;
-    if (t) choreos.record(t, positionNow(t) ?? 0, presetKey);
+    // a bred child lives in memory only; its parent is what can play again
+    const ref = isBreedKey(presetKey) ? breedChild(presetKey)?.parent : presetKey;
+    if (t && ref) choreos.record(t, positionNow(t) ?? 0, ref);
   }, [presetKey]);
 
   // Regie: rules apply presets/combos on song changes. A picture the
@@ -1404,6 +1402,11 @@ function App() {
     }
     setBakeState({ kind: "running" });
     const started = performance.now();
+    // The result belongs to the picture chosen now. Whether it also goes on
+    // screen depends on what is chosen when it arrives.
+    const atStart = chosenRef.current;
+    const stillChosen = () =>
+      chosenRef.current.image === atStart.image && chosenRef.current.morph === atStart.morph;
     try {
       const record = await getImage(selectedImageId);
       if (!record) throw new Error("Bild ist nicht mehr in der Library");
@@ -1424,12 +1427,17 @@ function App() {
           "image/png",
         );
         if (!updated) throw new Error("Tiefenkarte ließ sich nicht speichern");
-        queueImage(updated); // the scene picks it up on the next frame
+        const shown = stillChosen();
+        if (shown) queueImage(updated); // the scene picks it up on the next frame
         refreshImages();
         const secs = ((performance.now() - started) / 1000).toFixed(1);
         setBakeState({
           kind: "ok",
-          msg: `${Math.round(out[0].byteLength / 1024)} KB in ${secs}s — die Parallax-Szene läuft schon darauf.`,
+          msg: `${Math.round(out[0].byteLength / 1024)} KB in ${secs}s — ${
+            shown
+              ? "die Parallax-Szene läuft schon darauf."
+              : `gespeichert bei „${record.name}“. Inzwischen läuft ein anderes Bild.`
+          }`,
         });
         flog(`[comfy] depth baked for ${record.name} in ${secs}s`);
         return;
@@ -1466,20 +1474,27 @@ function App() {
       );
       const name = `${record.name} ×${frames.length}`;
       const id = await addMorphSet(name, frames, "image/png");
-      setSelectedMorphId(id);
-      queueMorph({
-        name,
-        frames,
-        frameType: "image/png",
-        size: kb * 1024,
-        addedAt: Date.now(),
-      });
+      const shown = stillChosen();
+      if (shown) {
+        setSelectedMorphId(id);
+        queueMorph({
+          name,
+          frames,
+          frameType: "image/png",
+          size: kb * 1024,
+          addedAt: Date.now(),
+        });
+        setScene3d("morph");
+      }
       refreshMorphSets();
-      setScene3d("morph");
       const { cols, rows } = gridFor(frames.length);
       setBakeState({
         kind: "ok",
-        msg: `${frames.length} Varianten in ${secs}s → ${cols}×${rows}-Raster, ${kb} KB. Die Morph-Szene läuft schon darauf.`,
+        msg: `${frames.length} Varianten in ${secs}s → ${cols}×${rows}-Raster, ${kb} KB. ${
+          shown
+            ? "Die Morph-Szene läuft schon darauf."
+            : `Liegt als „${name}“ bei den Morph-Sätzen. Inzwischen ist etwas anderes gewählt.`
+        }`,
       });
       flog(
         `[comfy] ${frames.length} variants baked from ${record.name} in ${secs}s`,
@@ -1668,6 +1683,9 @@ function App() {
     toastTimer.current = window.setTimeout(() => setToast(""), 2200);
   }, []);
 
+  // the render loop lost its picture and is getting it back (render/recover)
+  useEffect(() => renderNotice.on(showToast), [showToast]);
+
   // The capture thread falls back to the default loopback on its own when
   // a source keeps failing. Make that visible rather than silent.
   const fallbacksRef = useRef<number | null>(null);
@@ -1692,6 +1710,17 @@ function App() {
     }, 3000);
     return () => window.clearInterval(id);
   }, [showToast]);
+
+  /** Favourites and the queue hold keys that must still mean something
+   *  after a restart. A bred child does not, until it is kept. */
+  const keepable = useCallback(
+    (key: string) => {
+      if (!isBreedKey(key)) return true;
+      showToast(`Gezüchtetes Preset: erst mit ${keyLabel("rateUp")} behalten`);
+      return false;
+    },
+    [showToast],
+  );
 
   /** + / - while listening. On a bred child, + keeps it as an own preset
    *  and both count for the parent; - also moves on right away. */
@@ -1775,6 +1804,11 @@ function App() {
   /** H, the ⋯ menu and the settings switch all come through here */
   // reactions to the singing (Settings → Automatik): picture changes go
   // through the auto-switch, so the Regie keeps the last word
+  // Attached once: it remembers that it switched layer B on for the refrain
+  // and when it last changed the picture, and `randomPreset` is a new
+  // function whenever the rotation changes (a star is enough).
+  const reactHostRef = useRef({ randomPreset, showToast });
+  reactHostRef.current = { randomPreset, showToast };
   useEffect(
     () =>
       attachReactions({
@@ -1782,7 +1816,7 @@ function App() {
           if (modeRef.current === "milkdrop") autoPickRef.current("auto");
         },
         randomPreset: () => {
-          if (modeRef.current === "milkdrop") randomPreset();
+          if (modeRef.current === "milkdrop") reactHostRef.current.randomPreset();
         },
         layerB: (on) => {
           if (modeRef.current !== "milkdrop" || !layerBRef.current.key) return false;
@@ -1790,9 +1824,9 @@ function App() {
           return true;
         },
         isLayerBOn: () => layerBRef.current.enabled && !!layerBRef.current.key,
-        osd: showToast,
+        osd: (msg) => reactHostRef.current.showToast(msg),
       }),
-    [randomPreset, showToast],
+    [],
   );
 
   // overlay mode: the page goes see-through over the desktop (ui/overlayMode)
@@ -1813,7 +1847,7 @@ function App() {
     setSettingsOpen(false);
     setCockpitOpen(false);
     setTagBarOpen(false);
-    showToast("Präsentationsmodus · H holt die Bedienung zurück");
+    showToast(`Präsentationsmodus · ${keyLabel("presentation")} holt die Bedienung zurück`);
   }, [showToast]);
 
   // Key-triggered preset changes announce the new name (OSD) — the
@@ -1933,6 +1967,7 @@ function App() {
           break;
         case "fav": {
           const k = presetKeyRef.current;
+          if (!keepable(k)) break;
           toggleFavorite(k);
           showToast(favorites.includes(k) ? `☆ ${presetLabel(k)}` : `★ ${presetLabel(k)}`);
           break;
@@ -1966,6 +2001,7 @@ function App() {
           showToast("Queue geleert");
           break;
         case "queueAdd":
+          if (!keepable(presetKeyRef.current)) break;
           queue.add(presetKeyRef.current);
           showToast(`+ Queue: ${presetLabel(presetKeyRef.current)}`);
           break;
@@ -2001,6 +2037,7 @@ function App() {
     drawerTab,
     studioKey,
     ratePreset,
+    keepable,
     presentation,
     favorites,
     layerB,
@@ -2129,7 +2166,7 @@ function App() {
             title={withKey("Cockpit: laufender Song", "cockpit")}
             aria-label="Cockpit öffnen"
             aria-pressed={cockpitOpen}
-            aria-keyshortcuts="C"
+            aria-keyshortcuts={keyLabel("cockpit")}
           >
             ♪
           </button>
@@ -2142,7 +2179,7 @@ function App() {
             aria-label="Einstellungen öffnen"
             aria-pressed={settingsOpen}
             aria-controls="settings-panel"
-            aria-keyshortcuts="E"
+            aria-keyshortcuts={keyLabel("settings")}
           >
             ⚙
           </button>
@@ -2155,7 +2192,7 @@ function App() {
             aria-label="Hilfe und Tastenkürzel öffnen"
             aria-pressed={helpOpen}
             aria-controls="help-panel"
-            aria-keyshortcuts="?"
+            aria-keyshortcuts={keyLabel("help")}
           >
             ?
           </button>
@@ -2165,7 +2202,7 @@ function App() {
             onClick={() => void toggleFullscreen()}
             title={withKey("Vollbild", "fullscreen")}
             aria-label="Vollbild umschalten"
-            aria-keyshortcuts="F"
+            aria-keyshortcuts={keyLabel("fullscreen")}
           >
             ⛶
           </button>
@@ -2217,7 +2254,7 @@ function App() {
                 type="button"
                 className="pill-name"
                 onClick={() => setPresetLibOpen(true)}
-                title={`${presetKey} · Klick: Library (L)`}
+                title={withKey(`${presetKey} · Klick: Library`, "library")}
               >
                 <span className="pill-title">
                   {quarantine.includes(presetKey) ? "⛔ " : ""}
@@ -2238,7 +2275,9 @@ function App() {
             <button
               type="button"
               className={`icon-btn star-btn ${isFavorite ? "active" : ""}`}
-              onClick={() => toggleFavorite(presetKey)}
+              onClick={() => {
+                if (keepable(presetKey)) toggleFavorite(presetKey);
+              }}
               title={
                 isFavorite
                   ? withKey("Aus Favoriten entfernen", "fav")
@@ -2727,6 +2766,14 @@ function App() {
           setSettingsOpen(true);
         }}
       />
+      {!settingsOpen && (
+        <SetupHint
+          onOpen={() => {
+            setDrawerTab("aktuell");
+            setSettingsOpen(true);
+          }}
+        />
+      )}
       <InfoOverlay
         nonce={infoNonce}
         onSongChange={params.get("ui", "infoOnSong") >= 0.5}
@@ -2740,7 +2787,10 @@ function App() {
       />
       {undo && (
         <div className="toast toast-undo" role="status">
-          <span>{undo.msg}</span>
+          <span>
+            {undo.msg}
+            {undo.more > 0 && <small className="toast-more"> · davor {undo.more} weitere</small>}
+          </span>
           <button type="button" className="mode-btn" onClick={runUndo}>
             Rückgängig
           </button>
@@ -2846,6 +2896,9 @@ function App() {
   );
 }
 
+/** A rebuilt renderer counts as working once it has run this long. */
+const HEALTHY_MS = 10_000;
+
 function startVisualizer(
   canvas: HTMLCanvasElement,
   mdCanvas: HTMLCanvasElement,
@@ -2909,7 +2962,9 @@ function startVisualizer(
   // 3D state (lazy)
   let viz3d: Viz3D | null = null;
   let viz3dLoading: Promise<void> | null = null;
-  let viz3dFailed = false;
+  // a renderer that fails is rebuilt after a pause, never given up on
+  const viz3dRetry = new Retry();
+  let viz3dBornAt = 0;
   let loadedModelSeq = 0;
   let loadedImageSeq = 0;
   let loadedMorphSeq = 0;
@@ -2917,7 +2972,7 @@ function startVisualizer(
 
   function ensure3D(): boolean {
     if (viz3d) return true;
-    if (viz3dFailed) return false;
+    if (!viz3dRetry.due()) return false;
     if (gl3dCanvas.clientWidth === 0 || gl3dCanvas.clientHeight === 0) {
       return false;
     }
@@ -2927,6 +2982,7 @@ function startVisualizer(
           if (!running) return;
           viz3d = new Viz3DClass(gl3dCanvas, sceneRef.current, flog);
           viz3d.setMilkdropCanvas(mdCanvas);
+          viz3dBornAt = performance.now();
           // debug hook: lets the debug HUD / devtools poke the live scene
           (window as unknown as Record<string, unknown>).__viz3d = viz3d;
           flog(
@@ -2934,8 +2990,9 @@ function startVisualizer(
           );
         })
         .catch((e) => {
-          viz3dFailed = true;
-          flog(`[3d] renderer init FAILED: ${e}`);
+          viz3dLoading = null;
+          if (viz3dRetry.failed()) renderNotice.say(NOTICE_STUCK);
+          flog(`[3d] renderer init FAILED: ${e} — trying again`);
         });
     }
     return false;
@@ -2968,9 +3025,22 @@ function startVisualizer(
       }
       viz3d.setScene(sceneRef.current);
       viz3d.render({ disp, wave, rms, beat, dt, t });
+      // "works" means it kept rendering for a while, not that it started
+      if (performance.now() - viz3dBornAt > HEALTHY_MS) viz3dRetry.ok();
     } catch (e) {
-      viz3dFailed = true;
-      flog(`[3d] render FAILED: ${e}`);
+      flog(`[3d] render FAILED: ${e} — rebuilding the renderer`);
+      try {
+        viz3d.dispose();
+      } catch {
+        // whatever broke it may break this too
+      }
+      viz3d = null;
+      viz3dLoading = null;
+      // model, image and morph set go into the new renderer again
+      loadedModelSeq = 0;
+      loadedImageSeq = 0;
+      loadedMorphSeq = 0;
+      if (viz3dRetry.failed()) renderNotice.say(NOTICE_STUCK);
     }
   }
 
@@ -2979,7 +3049,8 @@ function startVisualizer(
   let bcRuntimeLoading: Promise<void> | null = null;
   let bcRuntimeFailed = false;
   let bcAudioCtx: AudioContext | null = null;
-  let bcFailed = false;
+  const bcRetry = new Retry();
+  let bcBornAt = 0;
   let bcLoadedPreset = "";
   let bcLoadedOvVersion = -1;
   let bcEverLoaded = false;
@@ -3027,7 +3098,7 @@ function startVisualizer(
 
   function ensureButterchurn(): boolean {
     if (bc) return true;
-    if (bcFailed) return false;
+    if (!bcRetry.due()) return false;
     if (mdCanvas.clientWidth === 0 || mdCanvas.clientHeight === 0) {
       return false; // layout not ready yet — retry next frame
     }
@@ -3050,17 +3121,50 @@ function startVisualizer(
         width: mdCanvas.width,
         height: mdCanvas.height,
       });
+      bcBornAt = performance.now();
+      // debug hook, like __viz3d: devtools can reach the live visualizer
+      (window as unknown as Record<string, unknown>).__md = bc;
       flog(
         `[md] butterchurn init ok, ${PRESET_KEYS.length} presets, ` +
           `${mdCanvas.width}x${mdCanvas.height}`,
       );
       return true;
     } catch (e) {
-      bcFailed = true;
+      bc = null;
       if (bcAudioCtx) void bcAudioCtx.close();
       bcAudioCtx = null;
-      flog(`[md] butterchurn init FAILED: ${e}`);
+      if (bcRetry.failed()) renderNotice.say(NOTICE_STUCK);
+      flog(`[md] butterchurn init FAILED: ${e} — trying again`);
       return false;
+    }
+  }
+
+  /** The WebGL context under Butterchurn is gone (driver reset, standby).
+   *  Nothing throws then, the picture just stays black — so the visualizer
+   *  is thrown away and the next frame builds a new one, preset included. */
+  function dropButterchurn() {
+    const young = performance.now() - bcBornAt < HEALTHY_MS;
+    flog("[md] WebGL context lost — rebuilding butterchurn");
+    try {
+      bc?.loseGLContext();
+    } catch {
+      // already gone, that is the point
+    }
+    bc = null;
+    if (bcAudioCtx) void bcAudioCtx.close();
+    bcAudioCtx = null;
+    bcLoadedPreset = "";
+    bcLoadedOvVersion = -1;
+    bcEverLoaded = false;
+    bcHeld = false;
+    bcHardLoad = false;
+    // lost again right after a rebuild: the GPU is not back yet, slow down
+    if (young) {
+      if (bcRetry.failed()) renderNotice.say(NOTICE_STUCK);
+    } else {
+      bcRetry.ok();
+      bcRetry.pause();
+      renderNotice.say(NOTICE_LOST);
     }
   }
 
@@ -3097,6 +3201,10 @@ function startVisualizer(
 
   function renderMilkdrop() {
     if (!ensureButterchurn() || !bc) return;
+    if (contextLost(bc)) {
+      dropButterchurn();
+      return;
+    }
     if (mdCanvas.width === 0 || mdCanvas.height === 0) return;
 
     // Auto preset switching. The cooldown is a *minimum* wait, not the

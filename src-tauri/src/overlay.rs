@@ -90,6 +90,53 @@ fn main_window(app: &tauri::AppHandle) -> Result<WebviewWindow, String> {
     app.get_webview_window("main").ok_or_else(|| "kein Hauptfenster".to_string())
 }
 
+/// Takes the window over: no frame, the whole monitor, on top, clicks
+/// passing through — that last one last, so a failure before it leaves a
+/// window that can still be clicked.
+fn enter(w: &WebviewWindow) -> Result<(), String> {
+    let err = |e: tauri::Error| e.to_string();
+    let monitor = w.current_monitor().map_err(err)?.ok_or("kein Bildschirm gefunden")?;
+    if w.is_fullscreen().unwrap_or(false) {
+        w.set_fullscreen(false).map_err(err)?;
+    }
+    if w.is_maximized().unwrap_or(false) {
+        w.unmaximize().map_err(err)?;
+    }
+    w.set_decorations(false).map_err(err)?;
+    w.set_shadow(false).ok();
+    w.set_position(*monitor.position()).map_err(err)?;
+    w.set_size(*monitor.size()).map_err(err)?;
+    w.set_always_on_top(true).map_err(err)?;
+    w.set_ignore_cursor_events(true).map_err(err)?;
+    Ok(())
+}
+
+/// Gives the window back. Every step is tried, whatever the one before did:
+/// stopping at the first error would leave a window that lets every click
+/// through, with no way to reach it. The error returned is the one that
+/// matters — clicks still pass through; the rest is only logged.
+fn leave(w: &WebviewWindow, s: &Saved) -> Result<(), String> {
+    let clicks = w.set_ignore_cursor_events(false).map_err(|e| e.to_string());
+    let note = |what: &str, r: tauri::Result<()>| {
+        if let Err(e) = r {
+            eprintln!("[vizzy-overlay] leaving: {what} failed: {e}");
+        }
+    };
+    note("always on top", w.set_always_on_top(false));
+    note("decorations", w.set_decorations(s.decorated));
+    w.set_shadow(true).ok();
+    note("size", w.set_size(s.size));
+    note("position", w.set_position(s.pos));
+    if s.maximized {
+        note("maximize", w.maximize());
+    }
+    if s.fullscreen {
+        note("fullscreen", w.set_fullscreen(true));
+    }
+    let _ = w.set_focus();
+    clicks
+}
+
 /// Switches the overlay on or off. Idempotent.
 #[tauri::command]
 pub fn overlay_set(on: bool, app: tauri::AppHandle, me: tauri::State<'_, Shared>) -> Result<(), String> {
@@ -101,45 +148,31 @@ pub fn overlay_set(on: bool, app: tauri::AppHandle, me: tauri::State<'_, Shared>
         if saved.is_some() {
             return Ok(());
         }
-        let monitor = w.current_monitor().map_err(err)?.ok_or("kein Bildschirm gefunden")?;
-        *saved = Some(Saved {
+        let before = Saved {
             pos: w.outer_position().map_err(err)?,
             size: w.outer_size().map_err(err)?,
             maximized: w.is_maximized().unwrap_or(false),
             fullscreen: w.is_fullscreen().unwrap_or(false),
             decorated: w.is_decorated().unwrap_or(true),
-        });
-        if w.is_fullscreen().unwrap_or(false) {
-            w.set_fullscreen(false).map_err(err)?;
+        };
+        if let Err(e) = enter(&w) {
+            // half an overlay is worse than none: put the window back
+            eprintln!("[vizzy-overlay] entering failed: {e}");
+            let _ = leave(&w, &before);
+            return Err(e);
         }
-        if w.is_maximized().unwrap_or(false) {
-            w.unmaximize().map_err(err)?;
-        }
-        w.set_decorations(false).map_err(err)?;
-        w.set_shadow(false).ok();
-        w.set_position(*monitor.position()).map_err(err)?;
-        w.set_size(*monitor.size()).map_err(err)?;
-        w.set_always_on_top(true).map_err(err)?;
-        w.set_ignore_cursor_events(true).map_err(err)?;
+        *saved = Some(before);
         let _ = keys.register(up_key());
         let _ = keys.register(down_key());
     } else {
         let Some(s) = saved.take() else { return Ok(()) };
+        if let Err(e) = leave(&w, &s) {
+            // still click-through: stay "on", so Ctrl+Alt+V can try again
+            *saved = Some(s);
+            return Err(format!("Fenster lässt sich nicht zurückholen ({e}) – Strg+Alt+V nochmal"));
+        }
         let _ = keys.unregister(up_key());
         let _ = keys.unregister(down_key());
-        w.set_ignore_cursor_events(false).map_err(err)?;
-        w.set_always_on_top(false).map_err(err)?;
-        w.set_decorations(s.decorated).map_err(err)?;
-        w.set_shadow(true).ok();
-        w.set_size(s.size).map_err(err)?;
-        w.set_position(s.pos).map_err(err)?;
-        if s.maximized {
-            w.maximize().map_err(err)?;
-        }
-        if s.fullscreen {
-            w.set_fullscreen(true).map_err(err)?;
-        }
-        let _ = w.set_focus();
     }
     Ok(())
 }

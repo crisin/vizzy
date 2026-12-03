@@ -5,6 +5,7 @@ mod lyrics;
 mod lyrics_log;
 mod lyrics_take;
 mod voice;
+mod whisper_local;
 mod overlay;
 mod newhelper;
 mod nowplaying;
@@ -34,7 +35,7 @@ fn audio_fallbacks(state: tauri::State<'_, AudioState>) -> u32 {
 /// `[header..., bands..., wave...]` — see `audio::HEADER` for the layout.
 #[tauri::command]
 fn get_analysis_frame(state: tauri::State<'_, AudioState>) -> tauri::ipc::Response {
-    let frame = state.shared.lock().unwrap();
+    let frame = audio::lock_frame(&state.shared);
     let mut bytes = Vec::with_capacity(frame.len() * 4);
     for v in frame.iter() {
         bytes.extend_from_slice(&v.to_le_bytes());
@@ -103,6 +104,7 @@ pub fn run() {
         .manage(spotify::new())
         .manage(newhelper::new())
         .manage(lyrics::new())
+        .manage(whisper_local::new())
         .setup(|app| {
             use tauri::Manager;
             let np = app.state::<nowplaying::Shared>().inner().clone();
@@ -111,6 +113,8 @@ pub fn run() {
             spotify::spawn(app.handle().clone(), sp);
             let nh = app.state::<newhelper::Shared>().inner().clone();
             newhelper::load(app.handle(), &nh);
+            let wl = app.state::<whisper_local::Shared>().inner().clone();
+            whisper_local::spawn(app.handle().clone(), wl);
             let ly = app.state::<lyrics::Shared>().inner().clone();
             lyrics::spawn(app.handle().clone(), ly);
             overlay::register(app.handle());
@@ -166,8 +170,19 @@ pub fn run() {
             lyrics::lyrics_test,
             lyrics::lyrics_song,
             lyrics::lyrics_note,
+            whisper_local::whisper_local_status,
+            whisper_local::whisper_local_setup,
+            whisper_local::whisper_local_cancel,
+            whisper_local::whisper_local_remove,
+            whisper_local::whisper_local_retry,
             overlay::overlay_set
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                use tauri::Manager;
+                app.state::<whisper_local::Shared>().shutdown();
+            }
+        });
 }

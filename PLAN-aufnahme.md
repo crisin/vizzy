@@ -37,7 +37,7 @@ kann bisher nur lesen.
    ist eine eigene, kleine Datei pro Song — das Protokoll bekommt nur die
    fehlenden Felder dazu.
 3. **Nur Songs mit Spotify-ID** werden hochgeladen (v1). Twitch, YouTube und
-   Co. bleiben lokal liegen.
+   Co. bleiben lokal liegen. Seit Teil 3 reichen Titel und Künstler.
 4. Upload läuft in Rust (`newhelper.rs`), das Token bleibt dort.
 
 ## Teil 1 · vizzy: Aufnahme pro Song
@@ -151,11 +151,70 @@ Schritt 3 braucht eine Datenbank-Migration auf der Produktionsinstanz
 - **Mehrere Aufnahmen desselben Songs zusammenführen** (Zeilen, die in zwei
   Durchläufen gleich gehört wurden, sind verlässlicher). Erst mal: die mit
   der besten Abdeckung gewinnt.
-- **Songs ohne Spotify-ID**: bräuchten in Lyrics Helper eine Zuordnung von
-  Hand. Später.
+- **Songs ohne Spotify-ID**: eingeplant als Teil 3, siehe unten.
 - **Genauigkeit der Zeiten**: Whispers Segmentgrenzen liegen grob ±0,3–0,5 s
   daneben, die SMTC-Position zusätzlich. Für einen Entwurf reicht das; zu
   messen an einem Song, der in Lyrics Helper schon synchron ist.
 - **Wem gehört die Aufnahme?** Der Text in Lyrics Helper ist geteilt. Die
   Aufnahme bleibt privat (pro Nutzer), erst die Übernahme macht sie zum
   geteilten Text.
+
+## Teil 3 · vizzy ohne eigene Spotify-Verbindung (C1–C3 gebaut, 3.12.2026)
+
+**Gebaut:** C1 (`TakeSongResolver` in Lyrics Helper, Reihenfolge: bekannter
+Song → Hörverlauf → Bibliothek → Spotify-Suche), C2 und C3. Abweichungen vom
+Plan unten: Der bekannte Song steht vorn, damit die Aufnahme dort landet,
+wohin die Song-Abfrage per Titel zeigt; im Hörverlauf gewinnt bei mehreren
+Veröffentlichungen die zeitlich nächste, eine Zeitgrenze gibt es nicht. Offen
+ist C4.
+
+**Ausgangslage:** Teil 1 und 2 waren gebaut, dazu in Lyrics Helper die
+Inbox (`/inbox`) und das Sync-Protokoll (`/inbox/sync`). In der Praxis kam
+trotzdem keine Aufnahme an, wenn vizzy nicht selbst mit Spotify verbunden
+ist: Die `spotifyId` stammt nur aus der Web-API-Verbindung
+(`src/regie/nowPlaying.ts`, `match?.trackId`), ohne sie kennt vizzy nur Titel
+und Künstler aus der Windows-Mediensitzung. `take_body` in
+`src-tauri/src/newhelper.rs` schickt solche Aufnahmen nicht ab („ohne
+Spotify-ID, bleibt lokal“). Heute hilft nur: Spotify in vizzy verbinden.
+
+**Ziel:** vizzy braucht keine Spotify-Verbindung. Lyrics Helper ordnet zu,
+denn es hat den Spotify-Login des Nutzers und seinen Hörverlauf.
+
+**C1 · Lyrics Helper: Zuordnen.** `POST /integrations/vizzy/takes` nimmt
+`spotifyId` als optional an. Fehlt sie, wird in dieser Reihenfolge gesucht:
+
+1. `PlayHistory` des Nutzers: gleicher Titel und Künstler (normalisiert wie
+   im Song-Lookup), `playedAt` nahe an `recordedAt`.
+2. Derselbe Titel und Künstler irgendwann im Hörverlauf oder in der
+   Bibliothek, wenn es genau einen Treffer gibt.
+3. Spotify-Suche mit dem Token des Nutzers, nur bei eindeutigem Treffer
+   (Titel, Künstler und Dauer ±3 s).
+
+Kein eindeutiger Treffer → `422` mit Grund. Das steht dann als Ablehnung im
+Sync-Protokoll, statt dass die Aufnahme still liegen bleibt. Die Antwort nennt
+die gefundene `spotifyId`. Tests für alle drei Stufen und für „mehrdeutig“.
+
+**C2 · vizzy: ohne ID abschicken.** `take_body` verlangt keine `spotifyId`
+mehr, sondern Titel und Künstler. Die ID aus der Antwort wird in die
+Aufnahme-Datei geschrieben, damit ein zweiter Upload direkt trifft. Der
+Status „ohne Spotify-ID, bleibt lokal“ fällt weg; neu ist „nicht zugeordnet“
+mit dem Grund aus der Antwort. Streams ohne Titel und Künstler bleiben lokal.
+
+**C3 · Altbestand.** In der Aufnahmen-Liste „Alle hochladen“ für die liegen
+gebliebenen Aufnahmen, nacheinander und mit Zähler. Stufe 1 greift für alte
+Aufnahmen nur so weit, wie der Hörverlauf zurückreicht; der Rest läuft über
+Stufe 2 und 3.
+
+**C4 · Später, falls nötig.** Zuordnung von Hand in der Inbox für das, was
+C1 ablehnt. Dafür müsste Lyrics Helper nicht zugeordnete Aufnahmen
+speichern können; `LyricsTake.songId` ist heute Pflicht, das wäre eine
+Migration.
+
+| Schritt | Wo | Ergebnis |
+|---|---|---|
+| 1 | Lyrics Helper | C1: Zuordnung im Endpoint, Tests |
+| 2 | vizzy | C2: Upload ohne ID, neuer Status |
+| 3 | vizzy | C3: „Alle hochladen“ |
+
+Schritt 1 ist ohne Migration möglich und bricht nichts: Uploads mit ID laufen
+wie bisher.

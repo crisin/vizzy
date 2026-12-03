@@ -5,17 +5,31 @@
 use std::path::PathBuf;
 use tauri::Manager;
 
+/// Files in the data directory that are not the frontend's business: they
+/// hold tokens (CLAUDE.md, rule 2). Their own modules read and write them.
+const SECRETS: [&str; 3] = ["spotify.json", "newhelper.json", "bridge.json"];
+
+/// A name the frontend may use: a bare file name or one sub folder, every
+/// part a plain name (no `.`, no `..`, nothing Windows would quietly map to
+/// another file by dropping a trailing dot or space), and none of the files
+/// with tokens.
+fn name_ok(name: &str) -> bool {
+    let parts: Vec<&str> = name.split('/').collect();
+    !name.is_empty()
+        && name.len() < 200
+        && !name.contains('\\')
+        && !name.contains(':')
+        && parts.len() <= 2
+        && parts.iter().all(|p| {
+            !p.is_empty() && !p.starts_with('.') && !p.ends_with('.') && !p.ends_with(' ') && !p.contains("..")
+        })
+        && !SECRETS.contains(&parts[parts.len() - 1].to_lowercase().as_str())
+}
+
 /// Only bare file names, optionally one level of sub folder (`presets/x.json`):
 /// the frontend must never be able to reach outside the data directory.
 fn resolve(app: &tauri::AppHandle, name: &str) -> Result<PathBuf, String> {
-    let ok = !name.is_empty()
-        && name.len() < 200
-        && !name.contains("..")
-        && !name.starts_with('/')
-        && !name.contains('\\')
-        && !name.contains(':')
-        && name.split('/').count() <= 2;
-    if !ok {
+    if !name_ok(name) {
         return Err(format!("invalid data file name: {name}"));
     }
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
@@ -112,4 +126,30 @@ pub fn data_open_dir(app: tauri::AppHandle, dir: String) -> Result<(), String> {
     app.opener()
         .open_path(folder.display().to_string(), None::<&str>)
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::name_ok;
+
+    #[test]
+    fn plain_names_and_one_sub_folder_pass() {
+        for n in ["tags.json", "presets/x.json", "lyrics-takes/2026-11-16 a-ha – Take On Me.json", "analysis/abc.json", "presets/x"] {
+            assert!(name_ok(n), "{n}");
+        }
+    }
+
+    #[test]
+    fn nothing_leaves_the_data_directory() {
+        for n in ["", "../x.json", "a/../x.json", "/etc/passwd", "C:/x.json", "a\\b.json", "a/b/c.json", "./x.json", "a//b.json", "..", "."] {
+            assert!(!name_ok(n), "{n}");
+        }
+    }
+
+    #[test]
+    fn the_files_with_tokens_are_out_of_reach() {
+        for n in ["spotify.json", "newhelper.json", "bridge.json", "Spotify.JSON", "spotify.json.", "spotify.json ", "./spotify.json", "x/spotify.json"] {
+            assert!(!name_ok(n), "{n}");
+        }
+    }
 }

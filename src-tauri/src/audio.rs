@@ -102,6 +102,30 @@ pub fn empty_frame() -> Vec<f32> {
     frame
 }
 
+/// The published frame, also after a thread died while holding it: it is a
+/// row of numbers with nothing to leave half done, and one stale frame is
+/// better than every later reader panicking on the poisoned lock.
+pub fn lock_frame(shared: &SharedAnalysis) -> std::sync::MutexGuard<'_, Vec<f32>> {
+    shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Runs one capture attempt; a panic comes back as an error like any other.
+fn guarded<T>(
+    run: impl FnOnce() -> Result<T, Box<dyn std::error::Error>>,
+) -> Result<T, Box<dyn std::error::Error>> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+        Ok(r) => r,
+        Err(p) => {
+            let msg = p
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| p.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "unknown".into());
+            Err(format!("capture thread panicked: {msg}").into())
+        }
+    }
+}
+
 /// How often the capture thread gave up on the chosen source and fell back
 /// to the default loopback — the frontend polls it to say so on screen.
 pub type Fallbacks = Arc<AtomicU32>;
@@ -119,7 +143,10 @@ pub fn spawn_capture(
             let mut failures = 0u32;
             loop {
                 let started = std::time::Instant::now();
-                match capture_loop(&shared, &spec, &rx, &params) {
+                // A panic in here (the capture crate, an index in the
+                // analysis) must not be the end of the picture for the rest
+                // of the evening: it counts as one more failed run.
+                match guarded(|| capture_loop(&shared, &spec, &rx, &params)) {
                     Ok(Some(next)) => {
                         spec = next;
                         failures = 0;
@@ -159,6 +186,37 @@ pub fn spawn_capture(
         .expect("failed to spawn audio thread");
 }
 
+/// Analysis time in seconds, as `f32`, that stays exact over a long night.
+///
+/// Counting hops since the start gives a number that keeps growing, and an
+/// `f32` has 24 bits: after 18 hours one step is 7.8 ms, after 36 hours it
+/// is larger than a hop (10.7 ms) and the beat grid can no longer be placed
+/// between two frames. So the clock starts over every ten minutes and says
+/// by how much it went back; whoever keeps points in time moves them by the
+/// same amount (`Phrasing::rebase`). Differences stay what they were.
+#[derive(Default)]
+struct HopClock {
+    hops: u32,
+}
+
+impl HopClock {
+    /// Hops between two restarts: ten minutes at 48 kHz.
+    const SPAN: u32 = 56_250;
+
+    /// The time of this hop, and how far the clock just went back, if it did.
+    fn tick(&mut self, hop_s: f32) -> (f32, Option<f32>) {
+        let mut shift = None;
+        // never back to zero: the grid looks a few seconds into the past
+        if self.hops >= 2 * Self::SPAN {
+            self.hops -= Self::SPAN;
+            shift = Some(Self::SPAN as f32 * hop_s);
+        }
+        let now = self.hops as f32 * hop_s;
+        self.hops += 1;
+        (now, shift)
+    }
+}
+
 struct Analyzer {
     fft: Arc<dyn realfft::RealToComplex<f32>>,
     window: Vec<f32>,
@@ -183,6 +241,7 @@ struct Analyzer {
     bpm_conf: f32,
     phrasing: crate::phrasing::Phrasing,
     published: u64,
+    clock: HopClock,
     /// samples waiting to go to the lyrics tap (see `crate::lyrics::Tap`)
     tap_block: Vec<f32>,
     voice: crate::voice::Voice,
@@ -237,6 +296,7 @@ impl Analyzer {
             bpm_conf: 0.0,
             phrasing: crate::phrasing::Phrasing::new(NUM_BANDS),
             published: 0,
+            clock: HopClock::default(),
             tap_block: Vec::with_capacity(sample_rate / 50),
             voice: crate::voice::Voice::new(sample_rate, HOP as f32 / sample_rate as f32),
         }
@@ -258,6 +318,14 @@ impl Analyzer {
                 crate::lyrics::TAP.feed(&mut self.tap_block, self.sample_rate);
             }
         }
+    }
+
+    /// One stereo sample, and a frame whenever a hop is full. What the
+    /// capture loops call: per sample, so the hop is `HOP` samples however
+    /// large the device's packets are.
+    fn feed(&mut self, left: f32, right: f32, shared: &SharedAnalysis) {
+        self.push(left, right);
+        self.maybe_publish(shared);
     }
 
     fn maybe_publish(&mut self, shared: &SharedAnalysis) {
@@ -337,8 +405,11 @@ impl Analyzer {
 
         let sigma = self.params.lock().map(|p| p.beat_sigma).unwrap_or(1.5);
         self.hops_since_beat += 1;
-        let now_s = self.published as f32 * HOP as f32 / self.sample_rate as f32;
         let hop_s = HOP as f32 / self.sample_rate as f32;
+        let (now_s, shift) = self.clock.tick(hop_s);
+        if let Some(by) = shift {
+            self.phrasing.rebase(by);
+        }
         // Tempo and beat position come from the envelope as a whole, a few
         // times a second; the grid follows them.
         if let Some(e) = self.tempo.push(flux, kick_flux) {
@@ -372,7 +443,7 @@ impl Analyzer {
         };
 
         self.published += 1;
-        if cfg!(not(test)) && self.published % 470 == 0 {
+        if cfg!(not(test)) && self.published.is_multiple_of(470) {
             // ~every 5 s at 94 frames/s
             eprintln!(
                 "[vizzy-audio] frames={} rms={rms:.4} peak={peak:.4} beats={} bpm={:.1} conf={:.2} grid={:.2} voice={:.2}{} pitch={:.0} centre={:.2}",
@@ -388,7 +459,7 @@ impl Analyzer {
             );
         }
 
-        let mut frame = shared.lock().unwrap();
+        let mut frame = lock_frame(shared);
         frame[0] = rms;
         frame[1] = peak;
         frame[4] = self.beat_env;
@@ -403,7 +474,7 @@ impl Analyzer {
         frame[13] = self.phrasing.grid_conf();
         drop(frame);
         self.voice.hop();
-        let mut frame = shared.lock().unwrap();
+        let mut frame = lock_frame(shared);
         frame[14] = self.voice.level;
         frame[15] = if self.voice.gate { 1.0 } else { 0.0 };
         frame[16] = self.voice.pitch;
@@ -425,7 +496,7 @@ impl Analyzer {
         }
         self.beat_env *= 0.8;
         self.phrasing.decay();
-        let mut frame = shared.lock().unwrap();
+        let mut frame = lock_frame(shared);
         frame[0] *= 0.82;
         frame[1] *= 0.82;
         frame[4] = self.beat_env;
@@ -583,17 +654,19 @@ fn capture_loop(
 
     wasapi::initialize_mta().ok()?;
 
-    let (mut client, buffer_duration_hns) = match spec {
+    // `following`: the stream sits on "the default device", which is a
+    // choice Windows may change under us (see `DefaultWatch`).
+    let (mut client, buffer_duration_hns, following) = match spec {
         SourceSpec::App { pid, name } => {
             eprintln!("[vizzy-audio] capturing app '{name}' (pid {pid})");
             // include_tree: also catch audio from child processes
-            (AudioClient::new_application_loopback_client(*pid, true)?, 0)
+            (AudioClient::new_application_loopback_client(*pid, true)?, 0, None)
         }
         SourceSpec::Loopback { device_id } => {
-            open_device_client(&Direction::Render, device_id.as_deref())?
+            open_device_client(Direction::Render, device_id.as_deref())?
         }
         SourceSpec::Input { device_id } => {
-            open_device_client(&Direction::Capture, device_id.as_deref())?
+            open_device_client(Direction::Capture, device_id.as_deref())?
         }
     };
 
@@ -612,7 +685,9 @@ fn capture_loop(
 
     client.start_stream()?;
     loop {
-        if capture.get_next_packet_size()?.unwrap_or(0) > 0 {
+        // every packet that is waiting, not one per wakeup: after a stall
+        // the backlog would otherwise stay, and the picture lag the music
+        while capture.get_next_packet_size()?.unwrap_or(0) > 0 {
             capture.read_from_device_to_deque(&mut bytes)?;
         }
 
@@ -626,14 +701,22 @@ fn capture_loop(
                 *byte = bytes.pop_front().unwrap();
             }
             let right = f32::from_le_bytes(b);
-            analyzer.push(left, right);
+            analyzer.feed(left, right, shared);
         }
-        analyzer.maybe_publish(shared);
 
         // Source switch requested from the frontend?
         if let Ok(next) = rx.try_recv() {
             let _ = client.stop_stream();
             return Ok(Some(next));
+        }
+
+        // Headphones plugged in, another output picked in Windows: the old
+        // device is still there and delivers silence without any error.
+        // Open the same source again; it lands on the new default.
+        if following.as_ref().is_some_and(|w| w.moved()) {
+            eprintln!("[vizzy-audio] default device changed — following it");
+            let _ = client.stop_stream();
+            return Ok(Some(spec.clone()));
         }
 
         // Timeout ⇒ silence (WASAPI loopback stops delivering packets when
@@ -644,29 +727,66 @@ fn capture_loop(
     }
 }
 
+/// Notices when Windows' default device is no longer the one a stream was
+/// opened on. Asked from the capture loop, at most once a second.
+#[cfg(target_os = "windows")]
+struct DefaultWatch {
+    enumerator: wasapi::DeviceEnumerator,
+    direction: wasapi::Direction,
+    opened: String,
+    asked: std::cell::Cell<std::time::Instant>,
+}
+
+#[cfg(target_os = "windows")]
+impl DefaultWatch {
+    fn moved(&self) -> bool {
+        if self.asked.get().elapsed() < Duration::from_secs(1) {
+            return false;
+        }
+        self.asked.set(std::time::Instant::now());
+        // no default at all (everything unplugged) is not a reason to leave
+        // a stream that still runs; an error on it ends it anyway
+        match self.enumerator.get_default_device(&self.direction).and_then(|d| d.get_id()) {
+            Ok(id) => id != self.opened,
+            Err(_) => false,
+        }
+    }
+}
+
 /// Open an IAudioClient on a specific or default endpoint of the given
-/// direction. Returns the client plus the minimum device period to use as
-/// event-driven buffer duration.
+/// direction. Returns the client, the minimum device period to use as
+/// event-driven buffer duration, and — when it is the default device that
+/// was asked for — a watch on that choice.
 #[cfg(target_os = "windows")]
 fn open_device_client(
-    direction: &wasapi::Direction,
+    direction: wasapi::Direction,
     device_id: Option<&str>,
-) -> Result<(wasapi::AudioClient, i64), Box<dyn std::error::Error>> {
+) -> Result<(wasapi::AudioClient, i64, Option<DefaultWatch>), Box<dyn std::error::Error>> {
     use wasapi::DeviceEnumerator;
 
     let enumerator = DeviceEnumerator::new()?;
     let device = match device_id {
         Some(id) => enumerator.get_device(id)?,
-        None => enumerator.get_default_device(direction)?,
+        None => enumerator.get_default_device(&direction)?,
     };
     eprintln!(
         "[vizzy-audio] capturing {:?} endpoint: {}",
         direction,
         device.get_friendlyname().unwrap_or_else(|_| "<unknown>".into())
     );
-    let mut client = device.get_iaudioclient()?;
+    let client = device.get_iaudioclient()?;
     let (_default_period, min_period) = client.get_device_period()?;
-    Ok((client, min_period))
+    let watch = match device_id {
+        // a device picked by hand stays, whatever Windows prefers
+        Some(_) => None,
+        None => device.get_id().ok().map(|opened| DefaultWatch {
+            enumerator,
+            direction,
+            opened,
+            asked: std::cell::Cell::new(std::time::Instant::now()),
+        }),
+    };
+    Ok((client, min_period, watch))
 }
 
 #[cfg(target_os = "macos")]
@@ -883,6 +1003,73 @@ mod pipeline_tests {
     /// the confidence stuck near 0.1 as a result. Every earlier test fed the
     /// grid the *true* tempo and so never saw it. This one goes through the
     /// whole analyzer, audio in, grid out.
+    /// Two days of hops: the time stays small enough for `f32` to tell two
+    /// hops apart by a wide margin, and nothing is lost on the way — what
+    /// the clock went back by plus what it shows is the time that passed.
+    #[test]
+    fn the_clock_stays_exact_for_days() {
+        let hop_s = HOP as f32 / 48000.0;
+        let mut c = HopClock::default();
+        let mut back = 0.0f64;
+        let mut prev = -hop_s;
+        let hops = 48 * 3600 * 48000 / HOP;
+        for n in 0..hops {
+            let (now, shift) = c.tick(hop_s);
+            if let Some(by) = shift {
+                back += by as f64;
+                prev -= by;
+            }
+            assert!(now < 1300.0, "hop {n}: {now}");
+            assert!(((now - prev) - hop_s).abs() < 2e-4, "hop {n}: step {}", now - prev);
+            prev = now;
+        }
+        let passed = (hops - 1) as f64 * HOP as f64 / 48000.0;
+        assert!((back + prev as f64 - passed).abs() < 0.5, "{} vs {passed}", back + prev as f64);
+    }
+
+    #[test]
+    fn a_panic_is_one_failed_run_not_the_end() {
+        let r: Result<(), _> = guarded(|| panic!("index out of bounds"));
+        assert!(r.unwrap_err().to_string().contains("index out of bounds"));
+        let r = guarded(|| Ok(7));
+        assert_eq!(r.unwrap(), 7);
+    }
+
+    #[test]
+    fn the_frame_survives_a_thread_that_died_holding_it() {
+        let shared: SharedAnalysis = Arc::new(Mutex::new(empty_frame()));
+        let s2 = shared.clone();
+        let _ = std::thread::spawn(move || {
+            let mut f = s2.lock().unwrap();
+            f[0] = 0.5;
+            panic!("while holding the frame");
+        })
+        .join();
+        assert!(shared.is_poisoned());
+        assert_eq!(lock_frame(&shared)[0], 0.5);
+    }
+
+    /// The capture loops hand over whole packets (480 frames on a usual
+    /// Windows device). The hop must not depend on their size: publishing
+    /// once per packet and starting the count again gave a frame every 960
+    /// samples, while everything downstream counts time in hops of 512.
+    #[test]
+    fn a_frame_every_hop_whatever_the_packet_size() {
+        for packet in [1usize, 128, 441, 480, 1056, 4096] {
+            let shared: SharedAnalysis = Arc::new(Mutex::new(empty_frame()));
+            let params: SharedParams = Arc::new(Mutex::new(AnalysisParams::default()));
+            let mut a = Analyzer::new(params, 48000);
+            for p in vec![0.1f32; 48000 * 2].chunks(packet) {
+                for &s in p {
+                    a.feed(s, s, &shared);
+                }
+            }
+            // the first frame needs a full FFT window; from there one per hop
+            let expected = ((48000 * 2 - FFT_SIZE) / HOP + 1) as u64;
+            assert_eq!(a.published as u64, expected, "packets of {packet}");
+        }
+    }
+
     #[test]
     fn grid_holds_the_beat_end_to_end() {
         for groove in [Groove::FourFloor, Groove::Syncopated, Groove::Break] {

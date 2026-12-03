@@ -34,7 +34,7 @@ reqwest = { version = "0.12", default-features = false, features = [
   "multipart",
   "rustls-tls",
 ] }
-tokio = { version = "1", features = ["time", "sync"] }
+tokio = { version = "1", features = ["time", "sync", "macros"] }
 base64 = "0.22"
 # Spotify PKCE login (src/spotify.rs)
 sha2 = "0.10"
@@ -46,7 +46,16 @@ wasapi = "0.23"
 sysinfo = { version = "0.38", default-features = false, features = ["system"] }
 # now playing via the system media session (src/nowplaying.rs); same
 # version wasapi already pulls in, so no second copy gets built
-windows = { version = "0.62", features = ["Foundation", "Foundation_Collections", "Media_Control"] }
+# …and the job object that ends the built-in whisper-server with vizzy
+# (src/whisper_local.rs)
+windows = { version = "0.62", features = [
+  "Foundation",
+  "Foundation_Collections",
+  "Media_Control",
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_JobObjects",
+] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

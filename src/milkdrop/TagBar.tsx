@@ -1,3 +1,4 @@
+import { withKey } from "../keys";
 import { useEffect, useRef } from "react";
 import { tagStore, useTags } from "./tags";
 import { TagChips } from "./TagChips";
@@ -45,7 +46,7 @@ export function TagBar({
     <div className="tagbar" role="toolbar" aria-label="Tags für das laufende Preset">
       <div className="tagbar-head">
         <span className="tagbar-name" title={presetKey}>{label}</span>
-        <button type="button" className="mode-btn" onClick={onClose} title="Schließen (T)">×</button>
+        <button type="button" className="mode-btn" onClick={onClose} title={withKey("Schließen", "tagbar")}>×</button>
       </div>
       <TagChips
         selected={tagStore.get(presetKey)}

@@ -619,6 +619,10 @@
   pointer-events: auto;
 }
 
+.toast-more {
+  opacity: 0.65;
+}
+
 @keyframes toast-in {
   from {
     opacity: 0;

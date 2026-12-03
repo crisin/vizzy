@@ -4,6 +4,7 @@ import { live } from "../milkdrop/live";
 import { keyLabel } from "../keys";
 import { lyrics, useLyrics, type LyricLine } from "./store";
 import { synced, useSynced } from "./synced";
+import { useWhisperLocal, whisperLocal } from "./whisperLocal";
 import "./lyrics.css";
 
 const POSITIONS = ["bottom", "top", "middle", "bottom-left"] as const;
@@ -81,6 +82,22 @@ export function LyricsOverlay({ onOpenSettings }: { onOpenSettings: () => void }
   const waveId = useRef(0);
 
   const enabled = s.cfg.enabled;
+  // the built-in Whisper is not answering yet: say why, never just nothing
+  const wl = useWhisperLocal();
+  const localHint =
+    !enabled || s.demo || s.cfg.server === "custom" || wl.state === "running"
+      ? ""
+      : wl.download
+        ? `Whisper wird heruntergeladen … ${Math.round((wl.download.doneBytes / Math.max(1, wl.download.totalBytes)) * 100)} %`
+        : wl.state === "unsupported"
+          ? "Für dieses System braucht es einen eigenen Whisper-Server · Einstellungen öffnen"
+          : wl.state === "failed"
+            ? `Whisper startet nicht: ${wl.message ?? ""} · Einstellungen öffnen`
+            : wl.state === "starting"
+              ? "Whisper lädt das Modell …"
+              : whisperLocal.ready(s.cfg.localModel)
+                ? ""
+                : "Whisper ist noch nicht eingerichtet · Einstellungen öffnen";
   const place = PLACES[p("place")] ?? "static";
   const spread = p("spread");
   const pulse = p("pulse");
@@ -279,6 +296,11 @@ export function LyricsOverlay({ onOpenSettings }: { onOpenSettings: () => void }
       {s.error && (
         <button type="button" className="lyr-hint" onClick={onOpenSettings}>
           Lyrics: {s.error} · Einstellungen öffnen
+        </button>
+      )}
+      {!s.error && localHint && (
+        <button type="button" className="lyr-hint lyr-hint-calm" onClick={onOpenSettings}>
+          Lyrics: {localHint}
         </button>
       )}
       {showStats && (

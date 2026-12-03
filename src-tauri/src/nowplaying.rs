@@ -263,7 +263,7 @@ mod imp {
                     }
                     Err(e) => {
                         fails += 1;
-                        if fails == 1 || fails % 60 == 0 {
+                        if fails == 1 || fails.is_multiple_of(60) {
                             eprintln!("[vizzy-np] no media session manager: {e}");
                         }
                         std::thread::sleep(std::time::Duration::from_secs(5));

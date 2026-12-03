@@ -1,6 +1,7 @@
 // Cockpit block "Bild": what is on screen, which rule put it there, and
 // one-click binding of it to the running song / artist / playlist or a pool.
 
+import { withKey } from "../keys";
 import { useState } from "react";
 import { MATCH_ICON, describeMatch, director, splitArtists, useActiveRule, useChoreoState } from "./director";
 import { choreos, useRecording } from "./choreo";
@@ -216,7 +217,7 @@ export function PictureSection({ presetKey, presetLabel, autoSwitch, canAssign, 
 
       {note && <div className="cockpit-note">{note}</div>}
       <button type="button" className="cockpit-link" onClick={onOpenRegie}>
-        Regeln & Pools bearbeiten (G)
+        {withKey("Regeln & Pools bearbeiten", "regie")}
       </button>
     </section>
   );
