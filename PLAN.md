@@ -11,7 +11,7 @@ Quellenauswahl (System-Audio, einzelne Apps, Mikrofon/Line-In), Visuals von Wave
 | Stack | **Tauri 2**: Rust-Core (Audio-Capture + DSP) + Web-Frontend (TypeScript, Three.js/WebGL2) |
 | Milkdrop-Presets | **Ja, früh** — via Butterchurn (MIT, vom Original-Autor wieder aktiv gepflegt) |
 | Audio-Quellen | System-Loopback, per-App-Capture, Mikrofon/Line-In |
-| Plattform-Floor | Windows 10 2004+ (per-App offiziell ab Build 20348), macOS 14.4+ |
+| Plattform-Floor | Windows 10 2004+ (per-App offiziell ab Build 20348), macOS 14.2+ |
 | Mac-Entwicklung | Mac regelmäßig verfügbar → beide OS von Anfang an mitentwickeln |
 
 ## Architektur

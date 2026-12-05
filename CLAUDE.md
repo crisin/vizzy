@@ -1,6 +1,3 @@
-<!-- Draft written 2026-11-10 from README.md, PLAN*.md, docs/bridge.md and the module
-     headers. Review it against how you actually work before committing. -->
-
 # vizzy — Claude Code instructions
 
 Audio visualizer for Windows and macOS. Tauri 2: a Rust core captures and analyses audio,
@@ -13,12 +10,20 @@ a web frontend (React 19, TypeScript, three.js, Butterchurn) renders.
 3. [`PLAN-playlists.md`](PLAN-playlists.md) — now playing, Regie (rules, pools, queue, choreo).
 4. [`PLAN-milkdrop.md`](PLAN-milkdrop.md) — presets, library, studio, layers.
 5. [`docs/bridge.md`](docs/bridge.md) — the dev bridge and the Vizzy preset format.
+6. For lyrics work: [`PLAN-stimme.md`](PLAN-stimme.md) (voice, text events, synced lyrics),
+   [`PLAN-whisper.md`](PLAN-whisper.md) (built-in Whisper) and
+   [`PLAN-aufnahme.md`](PLAN-aufnahme.md) (takes for Lyrics Helper).
 
 ## Architecture in one breath
 
 - **Rust** (`src-tauri/src/`): `audio.rs` + `audio/mac.rs` capture (WASAPI / Core Audio
   process taps) and analysis (FFT, 64 log bands, onset) into one flat `f32` frame;
   `tempo.rs` and `phrasing.rs` turn onsets into tempo, a beat grid, bars and sections;
+  `voice.rs` adds the singing voice (level, gate, pitch) to every frame;
+  `lyrics.rs` transcribes what is playing through a Whisper server, `whisper_local.rs`
+  downloads and runs vizzy's own one (Windows x64 only), `lyrics_log.rs` and
+  `lyrics_take.rs` write the transcript log and the per-song takes;
+  `overlay.rs` is the see-through, click-through overlay mode;
   `nowplaying.rs` (Windows media session) and `spotify.rs` (PKCE) say what is playing;
   `newhelper.rs` asks Lyrics Helper about the song; `comfy.rs` and `llm.rs` talk to local
   servers; `bridge.rs` is the dev bridge; `store.rs` reads and writes JSON documents in the
@@ -27,6 +32,8 @@ a web frontend (React 19, TypeScript, three.js, Butterchurn) renders.
   `milkdrop/` is everything Butterchurn (engine, preset format, store, auto-switch,
   breeding, remix, tags, layer B, library, studio); `regie/` is everything that decides
   what plays for which song (now playing, director, queue, choreo, ratings, cockpit);
+  `lyrics/` is the lyrics overlay, its settings, synced lyrics and takes; `setup/` is the
+  setup guide and `news/` the "Aktuell" tab;
   `scenes3d.ts` and friends are the three.js scenes; `ui/` holds shared pieces.
 
 ## Rules
@@ -71,8 +78,11 @@ npm run typecheck    # TypeScript check — must be clean before you propose a c
 npm run release      # release build for the host platform
 ```
 
-Rust tests live in `src-tauri/tests/` (the ComfyUI client against a Python stand-in; the
-live suite only runs with `VIZZY_COMFY_URL` set). There are no frontend tests and no CI yet.
+Rust tests (`cargo test` in `src-tauri/`) are unit tests inside the modules plus
+`src-tauri/tests/` (the ComfyUI client against a Python stand-in; the live suite only runs
+with `VIZZY_COMFY_URL` set). The frontend has no test framework and no npm test script, only
+two plain Node checks: `node src/lyrics/syncCore.test.ts` and `node src/ui/undo.test.ts`.
+There is no CI yet.
 
 ## Seeing what you built
 
@@ -85,17 +95,19 @@ app is doing, `POST /screenshot` returns the main picture. Details: `docs/bridge
 
 - **Lyrics Helper** is called `new-helper` in this code base (`newhelper.rs`,
   `regie/newHelper.ts`, `newhelper.json` in the app data directory). Keep those names until
-  the config file gets a migration — see `kosmos/entscheidungen/002-…`.
+  the config file gets a migration — see
+  `kosmos/werkstatt/entscheidungen/002-lyrics-helper-heisst-lyrics-helper.md`.
 - **Spotify**: own PKCE login, redirect `http://127.0.0.1:43821/callback`.
 
 ## Shared knowledge (kosmos)
 
-Knowledge that concerns more than one project lives in the `kosmos` repo: locally as a
-sibling folder (`D:\Projekte\dev\kosmos`), otherwise on GitHub. It is written in German.
+Knowledge that concerns more than one project lives in the `kosmos-werkstatt` repo: locally
+in the sibling folder `D:\Projekte\dev\kosmos\werkstatt`, otherwise on GitHub
+(`crisin/kosmos-werkstatt`). It is written in German.
 
 - Before you start: read the playbooks for this task's topics
-  (`kosmos/playbooks/`: spotify, tauri-release, audio-capture, comfyui, lokale-modelle).
-- Before you start: read `docs/learnings.md` in this repo, once it exists.
+  (`kosmos/werkstatt/playbooks/`: spotify, tauri-release, audio-capture, comfyui, lokale-modelle).
+- Before you start: read `docs/learnings.md` in this repo.
 - When done: add a learning to `docs/learnings.md`, or say "no learning" explicitly in
   your summary.
-- Commits follow the logbook format (`kosmos/konventionen/logbuch-commits.md`).
+- Commits follow the logbook format (`kosmos/werkstatt/konventionen/logbuch-commits.md`).

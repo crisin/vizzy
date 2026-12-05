@@ -3,7 +3,8 @@
 Audio visualizer for Windows and macOS: Tauri 2, Rust core for
 audio capture + DSP, web frontend for rendering.
 
-See [PLAN.md](PLAN.md) for the roadmap.
+See [PLAN.md](PLAN.md) for the roadmap and [Status](#status) for what of
+it and of the `PLAN-*.md` files is built.
 
 ## Features
 
@@ -12,7 +13,7 @@ See [PLAN.md](PLAN.md) for the roadmap.
   mic/line-in. Auto-fallback when a device disappears.
 - **Analysis** in Rust: FFT (64 log bands), beat detection
   (bass-weighted spectral flux, adaptive threshold), BPM estimation.
-- **Modes**: bars, radial, scope, Milkdrop (107 Butterchurn presets with
+- **Modes**: bars, radial, scope, spectrogram, Milkdrop (107 Butterchurn presets with
   blend + beat-driven auto-switching) and thirteen 3D scenes (three.js):
   orb, terrain, tunnel, bars3d, gyro, procedural noise blob, nested
   cubes, blocky critters, surf, flora, parallax, morph, and your own
@@ -174,7 +175,9 @@ See [PLAN.md](PLAN.md) for the roadmap.
   dies and stops it a minute after lyrics go off. Measured on an RTX 5070:
   ~180 ms per request, ready 2 s after the start. Windows x64 only so
   far; elsewhere the settings say so and the own server remains. The build comes from
-  `tools/whisper-server/build-win.ps1`.
+  `tools/whisper-server/build-win.ps1`, which clones and builds whisper.cpp
+  in a scratch folder *next to* the repository (`..\vizzy-build` unless
+  `-Out` says otherwise; not part of the repo), and puts the exe into its `out\` folder.
   **Own server** instead: `cd tools/whisper-server && docker compose up -d`
   (whisper.cpp with CUDA, port 8178), or anything OpenAI-compatible; a
   `lyrics.json` from before the built-in server keeps using its own.
@@ -302,7 +305,7 @@ tooltips are generated from it.
 
 `1`–`6` modes · `←`/`→` preset/scene · `F` fullscreen · `H` presentation
 mode (toolbar and cursor stay away, keys keep working; persists) · `I` info
-overlay (song, picture, tempo) · `U` live lyrics · `E` settings · `C` cockpit · `G` Regie ·
+overlay (song, picture, tempo) · `U` live lyrics · `O` overlay mode · `E` settings · `C` cockpit · `G` Regie ·
 `D` debug HUD · `?` help · `Esc` closes panels only, never fullscreen.
 Milkdrop: `R` random · `A` auto-switch · `S` favourite · `L` library · `P`
 studio · `T` tag bar · `B` layer B on/off · `Shift+B` layer B settings ·
@@ -335,6 +338,12 @@ Handy scripts:
 | `npm run release` | release build for the host platform |
 | `npm run release:mac` | universal macOS build (Intel + Apple Silicon) |
 | `npm run setup:mac` | one-time: install both Rust targets for universal builds |
+
+Tests have no npm script. Rust: `cargo test` in `src-tauri/` (unit tests in
+the modules, plus `tests/comfy_mock.rs`, which drives the ComfyUI client
+against a Python stand-in). Frontend: two plain Node checks without a test
+framework, `node src/lyrics/syncCore.test.ts` and `node src/ui/undo.test.ts`
+— they need a Node that runs TypeScript files directly (22.18+).
 
 ## Release build (share it!)
 
@@ -400,11 +409,24 @@ Notes:
 
 ## Status
 
-Windows feature set is complete through the editor phase: parameter
-editor, frequency listeners with a modulation matrix (route any Hz
-range onto any effect parameter, Settings → Audio), Milkdrop preset tweaking
-with saveable user presets (studio → Anpassen), background layer compositing,
-and thirteen 3D scenes. The macOS capture backend (Core Audio process taps
-via `objc2-core-audio`, `src-tauri/src/audio/mac.rs`) covers all three
-source kinds. Next up: custom shader visualizations with a live code
-editor.
+Version 0.1.0, Windows first. What the plans say against what is in the
+code (as of 2026-12-03):
+
+| Plan | Built | Open |
+|---|---|---|
+| [PLAN.md](PLAN.md) | Phases 0–4: capture of all three source kinds on Windows (WASAPI) and macOS (Core Audio process taps via `objc2-core-audio`, `src-tauri/src/audio/mac.rs`), classic modes, Milkdrop, thirteen 3D scenes; parameter editor and frequency listeners with a modulation matrix (route any Hz range onto any effect parameter, Settings → Audio) | Phase 5 (shader editor for custom visualizations), CI, code signing |
+| [PLAN-milkdrop.md](PLAN-milkdrop.md) | M0–M6: trap fix, library and tags, drawer, layer B, studio, remix and breeding, local models and dev bridge, Milkdrop in 3D | vizzy variables in preset equations, Milkdrop as a material on scene geometry |
+| [PLAN-playlists.md](PLAN-playlists.md) | Phases 1–7: now playing, Spotify login, pools and rules (Regie), queue, context ratings, choreographies, Lyrics Helper as a source | — |
+| [PLAN-ux.md](PLAN-ux.md) | U0–U4 (its opening line still says otherwise) | — |
+| [PLAN-stimme.md](PLAN-stimme.md) | S1–S3: singing voice as a modulation source, text events and reactions, synced lyrics with Whisper as the clock | S4–S6: 3D text scene, mood from an LLM, voice fingerprints |
+| [PLAN-whisper.md](PLAN-whisper.md) | Steps 0–3 on Windows x64: build, download, start and supervision, settings, setup guide | uploading the program as the GitHub release the download expects (until then "Whisper einrichten" only works where the exe was put into the folder by hand), macOS |
+| [PLAN-aufnahme.md](PLAN-aufnahme.md) | vizzy's side: takes, upload by hand and automatic, upload without a Spotify id | in Lyrics Helper: taking a take over as lyrics (steps 5 and 6), assigning by hand (C4) |
+
+Windows only so far: now playing from the media session
+(`src-tauri/src/nowplaying.rs`) and the built-in Whisper. On macOS the
+overlay is not see-through and capture is mono, so the voice features fall
+back to the band level.
+
+A review of the whole code base and what came of it is in
+[docs/review-2026-11-18.md](docs/review-2026-11-18.md) (German); what it
+taught, in [docs/learnings.md](docs/learnings.md).
