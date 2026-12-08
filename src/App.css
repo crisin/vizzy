@@ -1553,3 +1553,54 @@ html.overlay-lyrics-only .debug-hud,
 html.overlay-lyrics-only .scene-empty {
   visibility: hidden;
 }
+
+/* top left: the song that plays (ui/SongChip.tsx), opens the cockpit */
+.song-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(420px, 38vw);
+  min-height: 36px;
+  padding: 6px 14px 6px 12px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #e2e8f0;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.song-chip:hover,
+.song-chip.active {
+  border-color: rgba(56, 189, 248, 0.7);
+}
+
+.song-chip-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #64748b;
+}
+
+.song-chip-dot.on {
+  background: #4ade80;
+}
+
+.song-chip-title {
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.song-chip-artist {
+  color: #94a3b8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bpm-badge[hidden] {
+  display: none;
+}

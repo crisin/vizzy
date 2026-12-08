@@ -394,7 +394,7 @@ PARAM_SCHEMAS.lyrics = [
   { key: "olderFade", label: "Ältere Zeilen abdunkeln", min: 0, max: 1, step: 0.05, default: 0.45 },
   { key: "hideAfter", label: "Ausblenden nach", min: 0, max: 60, step: 1, default: 10, unit: "s",
     hint: "So lange ohne neuen Text, dann verschwindet alles · 0 = nie" },
-  { key: "anim", label: "Neue Zeile", min: 0, max: 3, step: 1, default: 1, kind: "select",
+  { key: "anim", label: "Neue Zeile", min: 0, max: 4, step: 1, default: 1, kind: "select",
     options: [
       { value: 0, label: "Sofort" },
       { value: 1, label: "Einblenden" },

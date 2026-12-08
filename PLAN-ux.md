@@ -306,6 +306,43 @@ U1 ist auch ein guter Moment, die UI-Teile aus `App.tsx` (3700 Zeilen)
 in eigene Komponenten zu ziehen (`Hud`, `PresetPill`, `ScenePill`,
 `MoreMenu`), wie es `PLAN-playlists.md` ohnehin anmahnt.
 
+## Einfach und Alles (2026-12-08)
+
+Befund: Nach U0–U4 hatte jede Funktion ihren Ort, aber rund 140 Regler
+standen gleichrangig nebeneinander, allein Lyrics hatte um die 40.
+Einrichtung war verstreut (Spotify im Cockpit, Whisper unter Lyrics). Für
+andere kaum nutzbar.
+
+Umgesetzt:
+
+- **Schalter „Einfach | Alles“** im Kopf der Einstellungen, gemerkt,
+  Standard Einfach. Einfach zeigt pro Bereich 2–4 Regler und faltet den
+  Rest unter „Mehr Einstellungen“; ein Link auf eine Sektion (Suche,
+  Aktuell, `Shift+B`) klappt ihn von selbst auf. Alles zeigt den Bereich
+  wie bisher. Was einfach ist, steht in **einer** Liste
+  (`SIMPLE` in `src/ui/Detail.tsx`); dort gelistete Regler lassen sich im
+  gefalteten Teil weg, statt doppelt zu stehen. Suche und „≠ Geändert“
+  sehen immer alles.
+- **Vibes** (`src/ui/Vibes.tsx`): ein Knopf setzt mehrere Parameter —
+  Lyrics-Look Dezent/Karaoke/Show, Wechsel-Tempo Ruhig/Normal/Wild,
+  Qualität Flüssig/Ausgewogen/Schön. Passt keiner mehr, steht „Eigene“
+  da. Ihr fester Platz ist oben im jeweiligen Bereich, in beiden Stufen.
+- **Bereiche:** Aktuell · Klang · Bild (mit Layer B und Leistung) ·
+  Automatik (mit Reaktionen auf Gesang) · Lyrics · **Verbindungen**
+  (Player, Spotify, Lyrics Helper, Whisper) · **App** (Bedienung + System).
+  Alte Tab-Ids (`ui`, `system`, `layer`) sind Aliase.
+- **Kopfleiste:** Song-Chip statt Quellen-Dropdown und ♪ (Quelle unter
+  Klang). Ein ⋯-Menü in jedem Modus mit Hilfe, Vollbild, Präsentation,
+  Overlay, Lyrics, Cockpit, Regie und den Preset-Aktionen (außerhalb
+  Milkdrop ausgegraut). `?` und `⛶` sind nur noch Tasten und Menüpunkte.
+  Die BPM-Pille erscheint erst mit erkanntem Tempo.
+- **Cockpit** zeigt nur noch, was läuft und warum; fehlt eine Verbindung,
+  führt eine Zeile zu Verbindungen.
+
+Offen: ComfyUI-Adresse sitzt weiter beim Backen (Bild), Verbindungen
+verweist nur darauf. Ein roter Punkt am Song-Chip, wenn die Quelle stumm
+ist, braucht einen Pegel im React-Zustand.
+
 ## Entscheidungen (2026-11-07)
 
 1. **Modus-Wahl:** `Milkdrop | 3D | Klassisch ▾`. Die Tasten `1`–`6`

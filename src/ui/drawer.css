@@ -316,3 +316,97 @@
     break-inside: avoid;
   }
 }
+
+/* ------------------------------------------------ Einfach | Alles (Detail.tsx) */
+
+.settings-head {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+/* the close button ends the last line of the head, at the right edge */
+.settings-head > .icon-btn {
+  margin-left: auto;
+}
+
+.detail-switch {
+  order: 1;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+}
+
+.detail-switch .mode-btn {
+  white-space: nowrap;
+}
+
+/* the simple view: a few controls on top, a little more air than the rest */
+.simple-block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 2px 14px;
+}
+
+.simple-block .set-label {
+  color: #e2e8f0;
+}
+
+.more-block {
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+  padding-top: 6px;
+}
+
+.more-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  background: none;
+  border: 0;
+  color: #7dd3fc;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  padding: 6px 4px;
+}
+
+.more-toggle:hover {
+  color: #e0f2fe;
+}
+
+.more-toggle .set-hint {
+  display: inline;
+  color: #64748b;
+}
+
+.more-block.open > .more-toggle {
+  margin-bottom: 8px;
+}
+
+/* a vibe: label above, buttons in one row below */
+.vibe-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.vibe-row .set-label {
+  display: flex;
+  flex-direction: column;
+}
+
+.vibe-row .set-seg {
+  flex-wrap: wrap;
+}
+
+.vibe-own {
+  cursor: default;
+  font-style: italic;
+}
+
+/* keep the search usable when the title is short and the buttons crowd in */
+.settings-head .set-search {
+  min-width: 10em;
+}

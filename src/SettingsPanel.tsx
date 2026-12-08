@@ -15,6 +15,13 @@ import { bridgeInfo, onBridgeChange } from "./milkdrop/bridgeClient";
 import { AktuellTab } from "./news/AktuellTab";
 import { SettingsSearch } from "./ui/SettingsSearch";
 import { useUnseenNews, type AppControlId } from "./news/news";
+import { DetailSwitch, More, SIMPLE, useDetail } from "./ui/Detail";
+import { renderControl } from "./ui/SettingsSearch";
+import { Section } from "./ui/ParamRow";
+import { SongSourceSection } from "./regie/SongSourceSection";
+import { SpotifySection } from "./regie/SpotifySection";
+import { NewHelperSection } from "./regie/NewHelperSection";
+import { WhisperSection } from "./lyrics/LyricsSettings";
 
 const inTauri = "__TAURI_INTERNALS__" in window;
 
@@ -36,11 +43,11 @@ const BUILD_ID = (() => {
 // itself under the pointer).
 const TABS = [
   { id: "aktuell", label: "Aktuell" },
-  { id: "audio", label: "Audio" },
+  { id: "audio", label: "Klang" },
   { id: "bild", label: "Bild" },
   { id: "auto", label: "Automatik" },
-  { id: "ui", label: "Bedienung" },
-  { id: "system", label: "System" },
+  { id: "conn", label: "Verbindungen" },
+  { id: "app", label: "App" },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -50,7 +57,11 @@ type TabId = (typeof TABS)[number]["id"];
 const TAB_ALIAS: Record<string, string> = {
   routing: "audio",
   comfy: "bild",
+  layer: "bild",
   milkdrop: "auto",
+  // Bedienung and System became one tab "App" (2026-12)
+  ui: "app",
+  system: "app",
 };
 
 
@@ -120,6 +131,15 @@ export type SettingsPanelProps = {
   favOnly: boolean;
   onFavOnly: (value: boolean) => void;
   favorites: string[];
+
+  /** layer B on/off — the simple view's switch; the panel below has it too */
+  layerBOn: boolean;
+  onLayerB: (on: boolean) => void;
+  /** the layer B panel, a section of the Bild tab */
+  layerPanel: ReactNode;
+  /** set outside Milkdrop: why layer B does not apply, and the way there */
+  layerInactive?: { text: string; activate: { label: string; run: () => void } };
+  offerUndo?: (msg: string, undo: () => void) => void;
 
   /** frequency routing, shown as a section of the Audio tab */
   routing: ReactNode;
@@ -333,6 +353,24 @@ export function SettingsPanel(props: SettingsPanelProps) {
         </span>
       </label>
     ),
+    layerB: (
+      <label className="set-row set-row-toggle">
+        <input
+          type="checkbox"
+          checked={props.layerBOn}
+          onChange={(e) => props.onLayerB(e.target.checked)}
+          disabled={!!props.layerInactive}
+        />
+        <span className="set-label">
+          Layer B
+          <small className="set-hint">
+            {props.layerInactive
+              ? "Nur im Milkdrop-Modus"
+              : `Ein zweites Preset drübermischen · Taste ${keyLabel("layerB")}`}
+          </small>
+        </span>
+      </label>
+    ),
     debug: (
       <label className="set-row set-row-toggle">
         <input
@@ -347,6 +385,18 @@ export function SettingsPanel(props: SettingsPanelProps) {
       </label>
     ),
   };
+
+  // Einfach: a few controls on top, the tab's usual content folded below.
+  // Alles: the usual content — plus the vibes, whose only place is here.
+  const simple = useDetail() === "simple";
+  const simpleTop = (t: string) => {
+    const refs = (SIMPLE[t] ?? []).filter((r) => simple || r.startsWith("vibe:"));
+    return !searching && refs.length > 0 ? (
+      <div className="simple-block">{refs.map((r) => renderControl(r, app, bump))}</div>
+    ) : null;
+  };
+  // a link to a section (an alias tab) or the "changed" filter look inside
+  const moreOpen = onlyChanged || !!TAB_ALIAS[tab];
 
   const loopbacks = props.sources.filter((s) => s.kind === "loopback");
   const inputs = props.sources.filter((s) => s.kind === "input");
@@ -400,6 +450,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
             }
           }}
         />
+        <DetailSwitch />
         <button
           type="button"
           className={`mode-btn set-head-btn ${onlyChanged ? "active" : ""}`}
@@ -479,7 +530,10 @@ export function SettingsPanel(props: SettingsPanelProps) {
               )}
             </div>
           ) : (
-            <div className="drawer-embed">{extra.content}</div>
+            <div className="drawer-embed">
+              {simpleTop(extra.id)}
+              <More open={moreOpen}>{extra.content}</More>
+            </div>
           ))}
 
         {!searching && shown === "aktuell" && <AktuellTab app={app} onTab={setTab} />}
@@ -530,15 +584,20 @@ export function SettingsPanel(props: SettingsPanelProps) {
                 Audioquellen.
               </p>
             )}
-            <ParamGroup group="audio" onChanged={bump} />
-            <div id="drawer-sec-routing" className="drawer-embed drawer-sec">
-              {props.routing}
-            </div>
+            {simpleTop("audio")}
+            <More open={moreOpen}>
+              <ParamGroup group="audio" onChanged={bump} />
+              <div id="drawer-sec-routing" className="drawer-embed drawer-sec">
+                {props.routing}
+              </div>
+            </More>
           </>
         )}
 
         {!searching && shown === "bild" && (
           <>
+            {simpleTop("bild")}
+            <More open={moreOpen}>
             {(wide || onlyChanged
               ? // the large view (and the filter) show every scene, the running one first
                 [...new Set([...props.paramGroups, ...Object.keys(PARAM_SCHEMAS).filter((g) => !NOT_BILD.has(g))])]
@@ -585,12 +644,27 @@ export function SettingsPanel(props: SettingsPanelProps) {
                 )}
               </>
             )}
-            <ParamGroup group="render" onChanged={bump} />
+            <div id="drawer-sec-layer" className="drawer-sec">
+              <Section id="layer.b" title="Layer B" badge={props.layerBOn && !props.layerInactive ? "an" : undefined}>
+                {props.layerInactive ? (
+                  <div className="drawer-inactive">
+                    <p>{props.layerInactive.text}</p>
+                    <button type="button" className="mode-btn" onClick={props.layerInactive.activate.run}>
+                      {props.layerInactive.activate.label}
+                    </button>
+                  </div>
+                ) : (
+                  props.layerPanel
+                )}
+              </Section>
+            </div>
+            <ParamGroup group="render" title="Leistung" onChanged={bump} />
             {props.comfy && (
               <div id="drawer-sec-comfy" className="drawer-embed drawer-sec">
                 {props.comfy}
               </div>
             )}
+            </More>
           </>
         )}
 
@@ -602,12 +676,17 @@ export function SettingsPanel(props: SettingsPanelProps) {
                 Milkdrop läuft (oben in der Leiste).
               </p>
             )}
-            <Field label="Auto-Wechsel">
-              {app.autoSwitch}
-              {app.favOnly}
-            </Field>
-            <ParamGroup group="milkdrop" title="Wann und wohin gewechselt wird" onChanged={bump} />
-            <ParamGroup group="react" onChanged={bump} />
+            {simpleTop("auto")}
+            <More open={moreOpen}>
+              {!simple && (
+                <Field label="Auto-Wechsel">
+                  {app.autoSwitch}
+                  {app.favOnly}
+                </Field>
+              )}
+              <ParamGroup group="milkdrop" title="Wann und wohin gewechselt wird" onChanged={bump} />
+              <ParamGroup group="react" onChanged={bump} />
+            </More>
             <p className="set-note">
               Favoriten und eigene Presets verwaltest du in der Library ({keyLabel("library")}), Regeln
               pro Song oder Playlist in der Regie ({keyLabel("regie")}).
@@ -615,7 +694,32 @@ export function SettingsPanel(props: SettingsPanelProps) {
           </>
         )}
 
-        {!searching && shown === "ui" && (
+        {!searching && shown === "conn" && (
+          <>
+            <p className="set-note">
+              Einmal einrichten, dann läuft es von selbst. Alles hier ist freiwillig — vizzy macht auch ohne
+              Verbindungen Bild aus dem, was dein Rechner abspielt.
+            </p>
+            {inTauri ? (
+              <>
+                <SongSourceSection />
+                <SpotifySection />
+                <NewHelperSection />
+              </>
+            ) : (
+              <p className="set-note">
+                Song-Erkennung, Spotify und Lyrics Helper gibt es nur in der App — im Browser läuft eine Demo.
+              </p>
+            )}
+            <WhisperSection offerUndo={props.offerUndo} />
+            <p className="set-note">
+              ComfyUI (Bilder und Tiefenkarten backen) richtest du dort ein, wo gebacken wird: unter Bild, solange
+              die 3D-Szene Parallax oder Morph läuft.
+            </p>
+          </>
+        )}
+
+        {!searching && shown === "app" && (
           <>
             <Field label="UI-Größe">
               <div className="set-seg">
@@ -636,9 +740,11 @@ export function SettingsPanel(props: SettingsPanelProps) {
                 Couch-Ansicht.
               </p>
             </Field>
+            {simpleTop("app")}
+            <More open={moreOpen}>
             <ParamGroup group="ui" onChanged={bump} />
             <Field label="Live">
-              {app.presentation}
+              {!simple && app.presentation}
               {app.overlay}
               <ParamGroup group="overlay" onChanged={bump} />
             </Field>
@@ -646,11 +752,6 @@ export function SettingsPanel(props: SettingsPanelProps) {
               {app.showBpm}
               {app.debug}
             </Field>
-          </>
-        )}
-
-        {!searching && shown === "system" && (
-          <>
             <ParamGroup group="dev" onChanged={bump} />
             <BridgeStatus />
             <Field label="Zurücksetzen">
@@ -689,6 +790,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
                 {BUILD_ID}
               </p>
             </Field>
+            </More>
           </>
         )}
         <p className="set-note only-changed-empty">

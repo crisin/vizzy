@@ -1,6 +1,7 @@
-// The "Lyrics" tab of the settings drawer: on/off and status, the Whisper
-// server, how the text looks (the "lyrics" parameter group) and the engine's
-// knobs (lyrics.json, applied live by the worker). The switches themselves
+// The "Lyrics" tab of the settings drawer: on/off and status, how the text
+// looks (the "lyrics" parameter group) and the engine's knobs (lyrics.json,
+// applied live by the worker). Where Whisper runs (WhisperSection) is set
+// up under Einstellungen → Verbindungen. The switches themselves
 // are in controls.tsx, so the "Aktuell" tab can show the same ones.
 
 import { useEffect, useReducer, useState } from "react";
@@ -91,43 +92,6 @@ export function LyricsSettings({ offerUndo }: { offerUndo?: (msg: string, run: (
 
       <LyricsControl id="profile" />
 
-      <Section id="lyrics.server" title="Whisper" badge={cfg.server === "custom" ? "eigener Server" : undefined}>
-        <LyricsControl id="whisper" />
-        <WhisperModels offerUndo={offerUndo} />
-
-        <label className="set-row set-row-select">
-          <span className="set-label">Sprache</span>
-          <select
-            className="src-select"
-            value={LANGUAGES.some(([v]) => v === cfg.language) ? cfg.language : "auto"}
-            onChange={(e) => lyrics.configure({ language: e.target.value })}
-          >
-            {LANGUAGES.map(([v, l]) => (
-              <option key={v} value={v}>
-                {l}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="lyr-form">
-          <span className="set-label">
-            Prompt
-            <small className="set-hint">
-              Optionaler Kontext für Whisper: Songtitel, Künstler, ein paar Zeilen Text. Hilft bei Namen und
-              Schreibweisen, kann aber auch Erfundenes anstoßen.
-            </small>
-          </span>
-          <textarea
-            className="lyr-input lyr-prompt"
-            rows={2}
-            value={cfg.prompt}
-            onChange={(e) => lyrics.configure({ prompt: e.target.value })}
-            spellCheck={false}
-          />
-        </label>
-      </Section>
-
       <ParamGroup group="lyrics" onChanged={bump} />
       <ParamGroup group="lyricsTent" onChanged={bump} />
 
@@ -203,6 +167,50 @@ export function LyricsSettings({ offerUndo }: { offerUndo?: (msg: string, run: (
         </label>
       </Section>
     </div>
+  );
+}
+
+/** Where Whisper runs, which models are on disk, language and prompt — a
+ *  section of Einstellungen → Verbindungen. */
+export function WhisperSection({ offerUndo }: { offerUndo?: (msg: string, run: () => void) => void }) {
+  const { cfg } = useLyrics();
+  return (
+    <Section id="lyrics.server" title="Whisper" badge={cfg.server === "custom" ? "eigener Server" : undefined}>
+      <LyricsControl id="whisper" />
+      <WhisperModels offerUndo={offerUndo} />
+
+      <label className="set-row set-row-select">
+        <span className="set-label">Sprache</span>
+        <select
+          className="src-select"
+          value={LANGUAGES.some(([v]) => v === cfg.language) ? cfg.language : "auto"}
+          onChange={(e) => lyrics.configure({ language: e.target.value })}
+        >
+          {LANGUAGES.map(([v, l]) => (
+            <option key={v} value={v}>
+              {l}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <label className="lyr-form">
+        <span className="set-label">
+          Prompt
+          <small className="set-hint">
+            Optionaler Kontext für Whisper: Songtitel, Künstler, ein paar Zeilen Text. Hilft bei Namen und
+            Schreibweisen, kann aber auch Erfundenes anstoßen.
+          </small>
+        </span>
+        <textarea
+          className="lyr-input lyr-prompt"
+          rows={2}
+          value={cfg.prompt}
+          onChange={(e) => lyrics.configure({ prompt: e.target.value })}
+          spellCheck={false}
+        />
+      </label>
+    </Section>
   );
 }
 

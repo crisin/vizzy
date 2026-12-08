@@ -9,6 +9,7 @@ import { GROUP_LABELS, PARAM_SCHEMAS } from "../params";
 import { ParamControl, paramDef } from "./ParamControl";
 import { revealSection } from "./ParamRow";
 import { LyricsControl, hasLyricsControl } from "../lyrics/controls";
+import { VIBES, VibeControl } from "./Vibes";
 
 /** One control by reference ("param:group.key", "lyrics:id", "app:id"), or
  *  null when it no longer exists. */
@@ -22,16 +23,17 @@ export function renderControl(ref: string, app: Record<string, ReactNode>, onCha
   }
   if (kind === "lyrics") return hasLyricsControl(rest) ? <LyricsControl key={ref} id={rest} /> : null;
   if (kind === "app") return rest in app ? <div key={ref}>{app[rest]}</div> : null;
+  if (kind === "vibe") return rest in VIBES ? <VibeControl key={ref} id={rest} onChanged={onChanged} /> : null;
   return null;
 }
 
 const TAB_LABELS: Record<string, string> = {
-  audio: "Audio",
+  audio: "Klang",
   bild: "Bild",
   auto: "Automatik",
-  ui: "Bedienung",
   lyrics: "Lyrics",
-  system: "System",
+  conn: "Verbindungen",
+  app: "App",
 };
 
 /** parameter groups that are not in "Bild" */
@@ -39,11 +41,11 @@ const GROUP_TAB: Record<string, string> = {
   audio: "audio",
   milkdrop: "auto",
   react: "auto",
-  ui: "ui",
-  overlay: "ui",
+  ui: "app",
+  overlay: "app",
   lyrics: "lyrics",
   lyricsTent: "lyrics",
-  dev: "system",
+  dev: "app",
 };
 
 type Item = {
@@ -59,7 +61,7 @@ type Item = {
 // switches that are not schema parameters: what to find them by
 const OTHER: [ref: string, words: string, tab: string, section?: string, sectionLabel?: string][] = [
   ["lyrics:enabled", "Live-Lyrics Whisper an aus Untertitel", "lyrics"],
-  ["lyrics:whisper", "Whisper einrichten eingebaut eigener Server Modell Download Adresse Docker", "lyrics", "lyrics.server", "Whisper"],
+  ["lyrics:whisper", "Whisper einrichten eingebaut eigener Server Modell Download Adresse Docker", "conn", "lyrics.server", "Whisper"],
   ["lyrics:profile", "Profil Erkennung schnell ausgeglichen akkurat", "lyrics"],
   ["lyrics:recordAll", "Alles mitschneiden Debug Aufnahme Audio Protokoll", "lyrics", "lyrics.log", "Protokoll"],
   ["lyrics:log", "Mitschreiben Protokoll Log Zeilen Debug", "lyrics", "lyrics.log", "Protokoll"],
@@ -68,10 +70,14 @@ const OTHER: [ref: string, words: string, tab: string, section?: string, section
   ["lyrics:takesUpload", "An Lyrics Helper senden hochladen Upload Aufnahmen", "lyrics", "lyrics.takes", "Aufnahmen"],
   ["app:autoSwitch", "Preset automatisch wechseln Auto-Wechsel", "auto"],
   ["app:favOnly", "Nur Favoriten verwenden Sterne", "auto"],
-  ["app:presentation", "Präsentationsmodus Leiste Mauszeiger Party TV", "ui"],
-  ["app:overlay", "Overlay-Modus durchsichtig Desktop Karaoke", "ui"],
-  ["app:showBpm", "Tempo-Anzeige BPM", "ui"],
-  ["app:debug", "Diagnose Frequenz-Analyse Debug", "ui"],
+  ["app:layerB", "Layer B zweites Preset drübermischen", "bild", "layer.b", "Layer B"],
+  ["vibe:lyricsLook", "Look Lyrics Dezent Karaoke Show Stil", "lyrics"],
+  ["vibe:switchTempo", "Wechsel-Tempo ruhig normal wild Auto-Wechsel", "auto"],
+  ["vibe:quality", "Qualität flüssig ausgewogen schön Auflösung FPS Leistung Laptop", "bild"],
+  ["app:presentation", "Präsentationsmodus Leiste Mauszeiger Party TV", "app"],
+  ["app:overlay", "Overlay-Modus durchsichtig Desktop Karaoke", "app"],
+  ["app:showBpm", "Tempo-Anzeige BPM", "app"],
+  ["app:debug", "Diagnose Frequenz-Analyse Debug", "app"],
 ];
 
 const INDEX: Item[] = [
