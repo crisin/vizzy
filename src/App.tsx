@@ -27,7 +27,8 @@ import { attachReactions } from "./lyrics/reactions";
 import { rememberFullscreen, restoreFullscreen } from "./ui/fullscreenMemory";
 import { SCENE_DESCS, SCENE_LABELS, SCENE_NAMES, type SceneName } from "./sceneCatalog";
 import { ModeSwitch } from "./ui/ModeSwitch";
-import { MoreMenu } from "./ui/MoreMenu";
+import { MoreMenu, type MenuItem } from "./ui/MoreMenu";
+import { SongChip } from "./ui/SongChip";
 import type { Viz3D } from "./scenes3d";
 import { params, PARAMS_STORAGE_KEY } from "./params";
 import { SettingsPanel } from "./SettingsPanel";
@@ -602,15 +603,12 @@ function App() {
     });
   }, []);
 
-  // Drawer tabs that only apply to Milkdrop stay in place, greyed out, with a
-  // way to get there — the tab bar never rearranges itself.
+  // Settings that only apply to Milkdrop stay in place, greyed out, with a
+  // way to get there — the drawer never rearranges itself.
   const milkdropOnly =
     mode === "milkdrop"
-      ? {}
-      : {
-          inactive: "Gilt nur im Milkdrop-Modus.",
-          activate: { label: "Zu Milkdrop wechseln", run: () => setMode("milkdrop") },
-        };
+      ? undefined
+      : { text: "Gilt nur im Milkdrop-Modus.", activate: { label: "Zu Milkdrop wechseln", run: () => setMode("milkdrop") } };
 
   const requestMilkdropRuntime = useCallback(async () => {
     if (milkdropRuntime) {
@@ -2051,8 +2049,58 @@ function App() {
     .filter(Boolean)
     .join(" · ");
 
-  const loopbacks = sources.filter((s) => s.kind === "loopback");
-  const inputs = sources.filter((s) => s.kind === "input");
+  const sourceLabel = (() => {
+    if (!inTauri) return "Demo";
+    const [kind, id, name] = selected.split("|");
+    if (kind === "app") return name ?? "App";
+    return sources.find((s) => s.id === id)?.name ?? "Audio-Quelle";
+  })();
+
+  // The one "⋯" menu, in every mode: what is rare enough not to need a
+  // button of its own. Preset actions stay listed outside Milkdrop, greyed.
+  const mdOnly = mode === "milkdrop" ? {} : { disabled: true, title: "Nur im Milkdrop-Modus" };
+  const menuItems: MenuItem[] = [
+    { label: "Zufälliges Preset", keyHint: keyLabel("random"), ...mdOnly, onSelect: () => randomPreset() },
+    {
+      label: "Nur Favoriten",
+      checked: favOnly,
+      ...mdOnly,
+      ...(favorites.length === 0 ? { disabled: true, title: "Noch keine Favoriten" } : {}),
+      onSelect: () => setFavOnly((v) => !v),
+    },
+    { label: "Rotation festlegen …", ...mdOnly, onSelect: () => setPresetLibOpen(true) },
+    { label: "Taggen", keyHint: keyLabel("tagbar"), checked: tagBarOpen, ...mdOnly, onSelect: () => setTagBarOpen((v) => !v) },
+    {
+      label: layerB.key ? `Layer B: ${presetLabel(layerB.key)}` : "Layer B …",
+      keyHint: keyLabel("layerB"),
+      checked: layerB.enabled && !!layerB.key,
+      ...mdOnly,
+      onSelect: () => {
+        if (!layerB.key) {
+          setDrawerTab("layer");
+          setSettingsOpen(true);
+        } else {
+          setLayerB((cfg) => ({ ...cfg, enabled: !cfg.enabled }));
+        }
+      },
+    },
+    { label: "Preset anpassen", keyHint: keyLabel("studio"), ...mdOnly, onSelect: () => openStudio(presetKey, "tweak") },
+    { label: "Aus Bausteinen bauen", ...mdOnly, onSelect: () => openStudio(presetKey, "parts") },
+    { separator: true },
+    {
+      label: "Live-Lyrics",
+      keyHint: keyLabel("lyrics"),
+      checked: lyrics.getSnapshot().cfg.enabled,
+      onSelect: () => lyrics.configure({ enabled: !lyrics.getSnapshot().cfg.enabled }),
+    },
+    { label: "Cockpit", keyHint: keyLabel("cockpit"), checked: cockpitOpen, onSelect: () => setCockpitOpen((v) => !v) },
+    { label: "Regie …", keyHint: keyLabel("regie"), onSelect: () => setRegieOpen(true) },
+    { separator: true },
+    { label: "Vollbild", keyHint: keyLabel("fullscreen"), onSelect: () => void toggleFullscreen() },
+    { label: "Präsentationsmodus", keyHint: keyLabel("presentation"), onSelect: () => enterPresentation() },
+    { label: "Overlay über dem Desktop", keyHint: keyLabel("overlay"), onSelect: () => overlayMode.toggle() },
+    { label: "Hilfe & Tasten", keyHint: keyLabel("help"), checked: helpOpen, onSelect: () => setHelpOpen((v) => !v) },
+  ];
   const controlsVisible = !presentation && (hudVisible || hudPinned);
 
   return (
@@ -2102,52 +2150,15 @@ function App() {
           {params.get("ui", "showBrand") >= 0.5 && (
             <span className="brand">VIZZY</span>
           )}
-          {inTauri ? (
-            <select
-              className="src-select"
-              value={selected}
-              onChange={(e) => selectSource(e.target.value)}
-              onPointerDown={loadLists}
-              title="Audio-Quelle"
-              aria-label="Audio-Quelle"
-            >
-              <optgroup label="System-Audio (Loopback)">
-                {loopbacks.map((s) => (
-                  <option key={s.id} value={`loopback|${s.id}`}>
-                    {s.name}
-                    {s.is_default ? " • Standard" : ""}
-                  </option>
-                ))}
-              </optgroup>
-              <optgroup label="Eingänge (Mic / Line-In)">
-                {inputs.map((s) => (
-                  <option key={s.id} value={`input|${s.id}`}>
-                    {s.name}
-                    {s.is_default ? " • Standard" : ""}
-                  </option>
-                ))}
-              </optgroup>
-              <optgroup label="Einzelne App (Process-Loopback)">
-                {apps.map((a) => (
-                  <option key={`app-${a.pid}`} value={`app|${a.pid}|${a.name}`}>
-                    {a.active ? "♪ " : ""}
-                    {a.name} (PID {a.pid})
-                  </option>
-                ))}
-              </optgroup>
-            </select>
-          ) : (
-            <span className="demo-tag">Demo</span>
-          )}
+          <SongChip source={sourceLabel} active={cockpitOpen} onClick={() => setCockpitOpen((v) => !v)} />
           <span className="hud-spacer" />
           {showBpm && (
             <span
               className="bpm-badge"
               ref={bpmElRef}
               title="Geschätztes Tempo"
-            >
-              · · ·
-            </span>
+              hidden
+            />
           )}
           <ModeSwitch
             mode={mode}
@@ -2159,17 +2170,6 @@ function App() {
             classic={CLASSIC_MODES}
             onMode={(m) => setMode(m as VizMode)}
           />
-          <button
-            type="button"
-            className={`icon-btn ${cockpitOpen ? "active" : ""}`}
-            onClick={() => setCockpitOpen((v) => !v)}
-            title={withKey("Cockpit: laufender Song", "cockpit")}
-            aria-label="Cockpit öffnen"
-            aria-pressed={cockpitOpen}
-            aria-keyshortcuts={keyLabel("cockpit")}
-          >
-            ♪
-          </button>
           <button
             ref={settingsButtonRef}
             type="button"
@@ -2183,29 +2183,7 @@ function App() {
           >
             ⚙
           </button>
-          <button
-            ref={helpButtonRef}
-            type="button"
-            className={`icon-btn ${helpOpen ? "active" : ""}`}
-            onClick={() => setHelpOpen((v) => !v)}
-            title={withKey("Hilfe & Tastenkürzel", "help")}
-            aria-label="Hilfe und Tastenkürzel öffnen"
-            aria-pressed={helpOpen}
-            aria-controls="help-panel"
-            aria-keyshortcuts={keyLabel("help")}
-          >
-            ?
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => void toggleFullscreen()}
-            title={withKey("Vollbild", "fullscreen")}
-            aria-label="Vollbild umschalten"
-            aria-keyshortcuts={keyLabel("fullscreen")}
-          >
-            ⛶
-          </button>
+          <MoreMenu label="⋯" title="Mehr: Hilfe, Vollbild, Präsentation, Preset-Aktionen" items={menuItems} />
         </div>
         {supportsBgLayer(mode) && bgLayer !== "off" && (
           <div className="hud-row hud-sub">
@@ -2304,50 +2282,6 @@ function App() {
             >
               Library
             </button>
-            <MoreMenu
-              label="⋯"
-              title="Mehr"
-              items={[
-                { label: "Zufälliges Preset", keyHint: "R", onSelect: () => randomPreset() },
-                {
-                  label: "Nur Favoriten",
-                  checked: favOnly,
-                  disabled: favorites.length === 0,
-                  title: favorites.length === 0 ? "Noch keine Favoriten" : undefined,
-                  onSelect: () => setFavOnly((v) => !v),
-                },
-                { label: "Rotation festlegen …", onSelect: () => setPresetLibOpen(true) },
-                { separator: true },
-                { label: "Taggen", keyHint: "T", checked: tagBarOpen, onSelect: () => setTagBarOpen((v) => !v) },
-                {
-                  label: layerB.key ? `Layer B: ${presetLabel(layerB.key)}` : "Layer B …",
-                  keyHint: "B",
-                  checked: layerB.enabled && !!layerB.key,
-                  onSelect: () => {
-                    if (!layerB.key) {
-                      setDrawerTab("layer");
-                      setSettingsOpen(true);
-                    } else {
-                      setLayerB((cfg) => ({ ...cfg, enabled: !cfg.enabled }));
-                    }
-                  },
-                },
-                {
-                  label: "Layer-B-Einstellungen",
-                  keyHint: "Shift+B",
-                  onSelect: () => {
-                    setDrawerTab("layer");
-                    setSettingsOpen(true);
-                  },
-                },
-                { separator: true },
-                { label: "Preset anpassen", keyHint: "P", onSelect: () => openStudio(presetKey, "tweak") },
-                { label: "Aus Bausteinen bauen", onSelect: () => openStudio(presetKey, "parts") },
-                { separator: true },
-                { label: "Präsentationsmodus", keyHint: "H", onSelect: () => enterPresentation() },
-                { label: "Overlay über dem Desktop", keyHint: "O", onSelect: () => overlayMode.toggle() },
-              ]}
-            />
             {(milkdropStatus === "idle" || milkdropStatus === "loading") && (
               <span className="feature-status" role="status">
                 Milkdrop wird geladen…
@@ -2667,42 +2601,46 @@ function App() {
             {
               id: "lyrics",
               label: "Lyrics",
-              after: "ui" as const,
-              title: "Live-Lyrics: Whisper-Server, Anzeige, Erkennung",
+              after: "auto" as const,
+              title: "Live-Lyrics: Anzeige, Look, Erkennung, Aufnahmen",
               content: <LyricsSettings offerUndo={offerUndo} />,
             },
-            {
-              id: "layer",
-              label: "Layer B",
-              after: "auto" as const,
-              title: "Zweites Preset darüberlegen, Kombis",
-              ...milkdropOnly,
-              content: (
-                      <LayerPanel
-                        cfg={layerB}
-                        onChange={setLayerB}
-                        presetKeys={allPresetKeys}
-                        label={presetLabel}
-                        currentKey={presetKey}
-                        error={layerBError}
-                        offerUndo={offerUndo}
-                        onPickFromLibrary={() => {
-                          setLibTarget("b");
-                          setPresetLibOpen(true);
-                        }}
-                        onSwap={() => {
-                          const a = presetKey;
-                          setPresetKey(layerB.key);
-                          setLayerB((cfg) => ({ ...cfg, key: a }));
-                        }}
-                        onRestore={(a, b) => {
-                          setPresetKey(a);
-                          setLayerB(b);
-                        }}
-                      />
-              ),
-            },
           ]}
+          offerUndo={offerUndo}
+          layerBOn={layerB.enabled && !!layerB.key}
+          onLayerB={(on) => {
+            if (on && !layerB.key) {
+              setDrawerTab("layer");
+              showToast("Layer B: erst ein Preset wählen");
+              return;
+            }
+            setLayerB((cfg) => ({ ...cfg, enabled: on }));
+          }}
+          layerInactive={milkdropOnly}
+          layerPanel={
+            <LayerPanel
+              cfg={layerB}
+              onChange={setLayerB}
+              presetKeys={allPresetKeys}
+              label={presetLabel}
+              currentKey={presetKey}
+              error={layerBError}
+              offerUndo={offerUndo}
+              onPickFromLibrary={() => {
+                setLibTarget("b");
+                setPresetLibOpen(true);
+              }}
+              onSwap={() => {
+                const a = presetKey;
+                setPresetKey(layerB.key);
+                setLayerB((cfg) => ({ ...cfg, key: a }));
+              }}
+              onRestore={(a, b) => {
+                setPresetKey(a);
+                setLayerB(b);
+              }}
+            />
+          }
         />
       )}
       {helpOpen && (
@@ -2804,6 +2742,11 @@ function App() {
           autoSwitch={mode === "milkdrop" && autoSwitch}
           onClose={() => setCockpitOpen(false)}
           onOpenRegie={() => setRegieOpen(true)}
+          onOpenConnections={() => {
+            setHelpOpenRaw(false);
+            setDrawerTab("conn");
+            setSettingsOpen(true);
+          }}
         />
       )}
       {mode === "milkdrop" && <QueueBar label={presetLabel} autoSwitch={autoSwitch} />}
@@ -3640,9 +3583,11 @@ function startVisualizer(
 
     const el = bpmEl.current;
     if (el) {
-      const text =
-        bpmConf > 0.3 && bpm > 40 ? `${Math.round(bpm)} BPM` : "· · ·";
+      // no tempo, no badge: an empty "· · ·" only raised questions
+      const known = bpmConf > 0.3 && bpm > 40;
+      const text = known ? `${Math.round(bpm)} BPM` : "";
       if (el.textContent !== text) el.textContent = text;
+      if (el.hidden === known) el.hidden = !known;
       // Once the grid is locked the badge ticks with it — a steady metronome
       // that rides through missed onsets instead of stuttering on them.
       const pulse =

@@ -1,14 +1,17 @@
 // Cockpit (key C): the side sheet that stays open next to the picture.
 // What plays (song, playlist, position, source app), which rule is in
 // charge, one-click binding of the current picture to song / artist /
-// playlist or a pool, and the Spotify connection. The queue lands here next.
+// playlist or a pool. Setting up where songs come from (Spotify, Lyrics
+// Helper, the player to follow) lives under Einstellungen → Verbindungen;
+// the cockpit only says when something there is missing.
 
 import { withKey } from "../keys";
 import { useEffect, useState } from "react";
-import { appLabel, contextLabel, nowPlaying, positionNow, useNowPlaying, type MediaSession } from "./nowPlaying";
+import { contextLabel, positionNow, useNowPlaying } from "./nowPlaying";
 import { PictureSection } from "./PictureSection";
-import { SpotifySection } from "./SpotifySection";
-import { NewHelperSection, NhTagsLine } from "./NewHelperSection";
+import { NhTagsLine } from "./NewHelperSection";
+import { useSpotifyStatus } from "./spotify";
+import { useNewHelper } from "./newHelper";
 import "./regie.css";
 
 const inTauri = "__TAURI_INTERNALS__" in window;
@@ -37,11 +40,12 @@ type Props = {
   canAssign: boolean;
   onClose: () => void;
   onOpenRegie: () => void;
+  /** Einstellungen → Verbindungen: Spotify, song source, Lyrics Helper */
+  onOpenConnections: () => void;
 };
 
-export function Cockpit({ presetKey, presetLabel, autoSwitch, canAssign, onClose, onOpenRegie }: Props) {
-  const { track, prefer, history } = useNowPlaying();
-  const [sessions, setSessions] = useState<MediaSession[]>([]);
+export function Cockpit({ presetKey, presetLabel, autoSwitch, canAssign, onClose, onOpenRegie, onOpenConnections }: Props) {
+  const { track, history } = useNowPlaying();
   const [, tick] = useState(0);
 
   // progress bar: re-render twice a second while something plays
@@ -51,18 +55,9 @@ export function Cockpit({ presetKey, presetLabel, autoSwitch, canAssign, onClose
     return () => window.clearInterval(id);
   }, [track?.status]);
 
-  const refreshSessions = () => void nowPlaying.sessions().then(setSessions);
-  useEffect(refreshSessions, []);
-
   const pos = positionNow(track);
   const dur = track?.durationMs ?? null;
   const pct = pos !== null && dur ? Math.min(100, (pos / dur) * 100) : 0;
-
-  // the pinned app might not be running right now — keep it selectable
-  const apps = new Map<string, string>();
-  for (const s of sessions) apps.set(s.app, appLabel(s.app));
-  if (prefer && ![...apps.keys()].some((a) => a.toLowerCase().includes(prefer.toLowerCase())))
-    apps.set(prefer, `${prefer} (nicht aktiv)`);
 
   return (
     <aside className="cockpit" aria-label="Cockpit">
@@ -123,33 +118,7 @@ export function Cockpit({ presetKey, presetLabel, autoSwitch, canAssign, onClose
         onOpenRegie={onOpenRegie}
       />
 
-      <section className="cockpit-sec">
-        <label className="cockpit-label" htmlFor="np-source">
-          Song-Quelle
-        </label>
-        <div className="cockpit-row">
-          <select
-            id="np-source"
-            className="src-select"
-            value={prefer ?? ""}
-            onChange={(e) => nowPlaying.setPrefer(e.target.value || null)}
-            onFocus={refreshSessions}
-          >
-            <option value="">Automatisch (was gerade spielt)</option>
-            {[...apps].map(([app, label]) => (
-              <option key={app} value={app}>
-                {label}
-              </option>
-            ))}
-          </select>
-          <button type="button" className="mode-btn" onClick={refreshSessions} title="Player neu suchen">
-            ↻
-          </button>
-        </div>
-      </section>
-
-      <SpotifySection />
-      <NewHelperSection />
+      <ConnectHint onOpenConnections={onOpenConnections} />
 
       {history.length > 0 && (
         <section className="cockpit-sec cockpit-history">
@@ -166,5 +135,25 @@ export function Cockpit({ presetKey, presetLabel, autoSwitch, canAssign, onClose
         </section>
       )}
     </aside>
+  );
+}
+
+/** One line when a connection is missing — the setup itself is in the
+ *  settings, so the cockpit stays about what plays. */
+function ConnectHint({ onOpenConnections }: { onOpenConnections: () => void }) {
+  const sp = useSpotifyStatus();
+  const nh = useNewHelper();
+  if (!inTauri) return null;
+  const missing = [
+    !(sp.connected && !sp.error) ? "Spotify" : "",
+    !(nh.status.baseUrl && nh.status.hasToken) ? "Lyrics Helper" : "",
+  ].filter(Boolean);
+  if (missing.length === 0) return null;
+  return (
+    <section className="cockpit-sec">
+      <button type="button" className="news-home" onClick={onOpenConnections}>
+        {missing.join(" und ")} verbinden → Einstellungen › Verbindungen
+      </button>
+    </section>
   );
 }

@@ -2,6 +2,19 @@
 
 Short, dated notes on what surprised us. Newest first.
 
+## 2026-12-08 — Einfach und Alles
+
+- **A select whose `max` is below its last option clamps silently.** The
+  lyrics animation offered "Wort für Wort im Takt" (4) with `max: 3`;
+  `params.get` clamps to the range, so picking it played "Wort für Wort".
+  Found while the "Show" look set it. A schema check (option values inside
+  min..max) would catch the next one.
+- **Folding a tab beats filtering every control.** Tagging each of 140
+  parameters with a level would have touched every schema and every
+  hand-written row. One list of the few simple controls, placed on top,
+  and the unchanged tab folded below, touches neither; the folded part only
+  needs to leave out what is already on top (a context the controls read).
+
 ## 2026-11-18 — Review of the whole code base
 
 - **End-to-end tests only cover the loop they drive.** The tempo tests fed

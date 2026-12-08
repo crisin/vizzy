@@ -6,6 +6,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { PARAM_SCHEMAS, params, type ParamDef } from "../params";
 import { ParamRow } from "./ParamRow";
+import { useShownAbove } from "./Detail";
 
 const inTauri = "__TAURI_INTERNALS__" in window;
 
@@ -29,6 +30,9 @@ export function ParamControl({
   def: ParamDef;
   onChanged: () => void;
 }) {
+  // already on screen in the simple part of the tab
+  const above = useShownAbove(`param:${group}.${d.key}`);
+  if (above) return null;
   const value = params.getBase(group, d.key);
   const commit = (v: number) => {
     params.set(group, d.key, v);

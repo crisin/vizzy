@@ -7,6 +7,7 @@
 //   "param:<group>.<key>"  a parameter of the schema (params.ts)
 //   "lyrics:<id>"          a switch of the lyrics config (lyrics/controls.tsx)
 //   "app:<id>"             app state the drawer gets as props (APP_CONTROLS)
+//   "vibe:<id>"            a vibe button row (ui/Vibes.tsx)
 // History takes care of itself: a control that no longer exists is left
 // out, and an entry whose controls (or key) are all gone disappears.
 
@@ -14,10 +15,11 @@ import { useSyncExternalStore } from "react";
 import { KEYS, type KeyId } from "../keys";
 import { paramDef } from "../ui/ParamControl";
 import { hasLyricsControl } from "../lyrics/controls";
+import { VIBES } from "../ui/Vibes";
 import "./news.css";
 
 /** App-state switches the settings drawer renders from its props. */
-export const APP_CONTROLS = ["autoSwitch", "favOnly", "presentation", "overlay", "showBpm", "debug"] as const;
+export const APP_CONTROLS = ["autoSwitch", "favOnly", "presentation", "overlay", "showBpm", "debug", "layerB"] as const;
 export type AppControlId = (typeof APP_CONTROLS)[number];
 
 export type NewsEntry = {
@@ -36,6 +38,13 @@ export type NewsEntry = {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "einfach-alles",
+    date: "2026-12-08",
+    title: "Aufgeräumt: Einfach und Alles",
+    text: "Oben in den Einstellungen schaltest du zwischen „Einfach“ (das Wichtigste, der Rest unter „Mehr Einstellungen“) und „Alles“ um. Neu sind Knöpfe, die viele Werte auf einmal setzen. Spotify, Lyrics Helper und Whisper stehen jetzt gesammelt unter „Verbindungen“, Bedienung und System heißen zusammen „App“, Layer B sitzt unter Bild. Oben links zeigt ein Chip den laufenden Song und öffnet das Cockpit; Hilfe und Vollbild stecken im ⋯-Menü.",
+    controls: ["vibe:lyricsLook", "vibe:switchTempo", "vibe:quality"],
+  },
+  {
     id: "takes-without-spotify",
     date: "2026-12-03",
     title: "Aufnahmen ohne Spotify-Verbindung",
@@ -49,7 +58,7 @@ export const NEWS: NewsEntry[] = [
     title: "Whisper ist eingebaut",
     text: "Live-Lyrics brauchen keinen eigenen Server mehr: vizzy lädt Whisper einmal herunter und startet es selbst, auf jeder Grafikkarte. Wer schon einen Server betreibt, behält ihn unter „Eigener Server“.",
     controls: ["lyrics:whisper", "lyrics:enabled"],
-    home: { tab: "lyrics", section: "lyrics.server", label: "Lyrics → Whisper" },
+    home: { tab: "conn", section: "lyrics.server", label: "Verbindungen → Whisper" },
   },
   {
     id: "setup-guide",
@@ -121,7 +130,7 @@ export const NEWS: NewsEntry[] = [
     title: "Overlay-Modus",
     text: "vizzy liegt durchsichtig über dem ganzen Bildschirm, Klicks gehen zu den Fenstern darunter — etwa als Karaoke über dem Desktop. Raus mit Strg+Alt+V.",
     controls: ["app:overlay", "param:overlay.alpha", "param:overlay.show"],
-    home: { tab: "ui", section: "param.overlay", label: "Bedienung → Overlay-Modus" },
+    home: { tab: "app", section: "param.overlay", label: "App → Overlay-Modus" },
     key: "overlay",
   },
   {
@@ -129,7 +138,7 @@ export const NEWS: NewsEntry[] = [
     date: "2026-11-14",
     title: "Die Singstimme als Quelle",
     text: "Ob gerade jemand singt, erkennt vizzy am Stereobild — ohne Modell. Im Frequenz-Routing lässt sich die Stimme wie ein Band auf Parameter legen.",
-    home: { tab: "routing", label: "Audio → Frequenz-Routing" },
+    home: { tab: "routing", label: "Klang → Frequenz-Routing" },
   },
   {
     id: "lyrics-profiles",
@@ -154,7 +163,7 @@ export const NEWS: NewsEntry[] = [
     title: "Präsentationsmodus und Info-Einblendung",
     text: "Für TV und Party: Leiste und Mauszeiger bleiben weg. Song, Preset und Tempo lassen sich kurz einblenden, auf Wunsch bei jedem Songwechsel.",
     controls: ["app:presentation", "param:ui.infoOnSong"],
-    home: { tab: "ui", label: "Bedienung" },
+    home: { tab: "app", label: "App" },
     key: "presentation",
   },
   {
@@ -168,7 +177,7 @@ export const NEWS: NewsEntry[] = [
     id: "cockpit",
     date: "2026-11-07",
     title: "Cockpit und Spotify",
-    text: "Die linke Seitenleiste zeigt, was läuft und warum dieses Preset. Spotify und Lyrics Helper werden dort verbunden.",
+    text: "Die linke Seitenleiste zeigt, was läuft und warum dieses Preset. Spotify und Lyrics Helper verbindest du unter Einstellungen → Verbindungen.",
     key: "cockpit",
   },
   {
@@ -193,14 +202,14 @@ export const NEWS: NewsEntry[] = [
     title: "Dev-Brücke für Claude Code",
     text: "Eine lokale Schnittstelle, über die Claude Code Presets rendert, den Zustand liest und Screenshots holt.",
     controls: ["param:dev.bridge"],
-    home: { tab: "system", section: "param.dev", label: "System → Entwicklung" },
+    home: { tab: "app", section: "param.dev", label: "App → Entwicklung" },
   },
   {
     id: "layer-b",
     date: "2026-11-07",
     title: "Layer B",
     text: "Ein zweites Milkdrop-Preset über dem ersten, mit Mischmodus und gespeicherten Kombis.",
-    home: { tab: "layer", label: "Layer B" },
+    home: { tab: "layer", section: "layer.b", label: "Bild → Layer B" },
     key: "layerB",
   },
 ];
@@ -214,6 +223,7 @@ export function controlExists(ref: string): boolean {
   }
   if (kind === "lyrics") return hasLyricsControl(rest);
   if (kind === "app") return (APP_CONTROLS as readonly string[]).includes(rest);
+  if (kind === "vibe") return rest in VIBES;
   return false;
 }
 

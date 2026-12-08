@@ -51,7 +51,7 @@ it and of the `PLAN-*.md` files is built.
   (`vite.config.ts`) switches it to the saturating instruction, the way
   original Milkdrop behaves. A preset that still fails three times is
   quarantined (⛔) and left out of the rotation until picked by hand.
-- **Layer B** (`B`, ⋯ menu, `Shift+B` / drawer tab "Layer B"): a second
+- **Layer B** (`B`, ⋯ menu, `Shift+B` / Settings → Bild → Layer B): a second
   Milkdrop preset on its own canvas over the first, mixed by blend mode and
   opacity. Each layer can listen to all, only the bass or only the highs
   (split on the waveform Butterchurn analyses); B has its own level and
@@ -76,7 +76,7 @@ it and of the `PLAN-*.md` files is built.
   then plays a fresh mutation of the preset it picked. `+` keeps a child as
   an own preset, `-` drops it and moves on; both also rate presets (−3..3),
   and the auto-switch favours what you rated up.
-- **Dev bridge** (Settings → System): a token-protected HTTP endpoint on
+- **Dev bridge** (Settings → App): a token-protected HTTP endpoint on
   127.0.0.1 through which Claude Code (or any script) can preview a preset
   JSON — image plus compile errors —, play it, save it and read the log.
   See [docs/bridge.md](docs/bridge.md).
@@ -233,7 +233,7 @@ it and of the `PLAN-*.md` files is built.
   the song; what it cannot place says why in the list. *Alle hochladen*
   sends everything that is not there yet. Takes with neither (streams) stay
   local.
-- **Overlay mode** (`O`, ⋯ menu, Settings → Bedienung): vizzy covers the
+- **Overlay mode** (`O`, ⋯ menu, Settings → App): vizzy covers the
   whole monitor, see-through (adjustable opacity) and click-through, always
   on top — the PC stays usable underneath. Optionally only the lyrics
   (karaoke over the desktop). While clicks pass through vizzy has no focus,
@@ -263,13 +263,24 @@ it and of the `PLAN-*.md` files is built.
 
 Three levels, three kinds of window (see [PLAN-ux.md](PLAN-ux.md)):
 
-- **Stage** — the toolbar over the picture: source, `Milkdrop | 3D |
-  Klassisch ▾`, and for Milkdrop `‹ preset ›` (click: library) · ☆ · Auto ·
-  Library · ⋯; for 3D `‹ scene ›` plus the scene's own actions. It hides
-  itself after a few seconds; `H` keeps it away for good (presentation mode).
-- **Side panels** — settings on the right (Aktuell, Audio, Bild, Automatik,
-  Layer B, Bedienung, Lyrics, System), cockpit on the left (`C`). The picture
-  keeps running and the toolbar moves out of their way.
+- **Stage** — the toolbar over the picture: the song chip (what plays, or
+  the audio source; click: cockpit), `Milkdrop | 3D | Klassisch ▾`, ⚙ and
+  one ⋯ menu (help, fullscreen, presentation, overlay, lyrics, preset
+  actions), and for Milkdrop `‹ preset ›` (click: library) · ☆ · Auto ·
+  Library; for 3D `‹ scene ›` plus the scene's own actions. The tempo badge
+  only shows once there is a tempo. The toolbar hides itself after a few
+  seconds; `H` keeps it away for good (presentation mode).
+- **Side panels** — settings on the right (Aktuell, Klang, Bild, Automatik,
+  Lyrics, Verbindungen, App), cockpit on the left (`C`). The picture keeps
+  running and the toolbar moves out of their way. *Verbindungen* holds
+  everything that is set up once: which player to follow, Spotify, Lyrics
+  Helper, Whisper.
+- **Einfach | Alles** — the switch in the settings head. *Einfach* (the
+  default) shows a few controls per tab, among them "vibes" that set many
+  values at once (lyrics look *Dezent / Karaoke / Show*, switch tempo
+  *Ruhig / Normal / Wild*, quality *Flüssig / Ausgewogen / Schön*); the
+  rest of the tab waits under *Mehr Einstellungen*. *Alles* shows every
+  control. Which controls are simple is one list in `src/ui/Detail.tsx`.
 - **Large view** — "⇤ Groß" in the drawer's head (or dragging its edge
   past 760 px) turns the side panel into a wide one: the tabs become a
   navigation on the left, the content flows in columns and *Bild* lists the
@@ -351,7 +362,7 @@ framework, `node src/lyrics/syncCore.test.ts` and `node src/ui/undo.test.ts`
 npm run release
 ```
 
-Every build identifies itself under *Einstellungen → System → Über*:
+Every build identifies itself under *Einstellungen → App → Über*:
 `vizzy 0.1.0 · Build 37 · 97c3d7a · 06.11.2026, 21:41`. The build number is
 the commit count, the hash gets `+dirty` when uncommitted changes went in,
 and the dev server adds `· dev`. Vite bakes this in at build time, so commit

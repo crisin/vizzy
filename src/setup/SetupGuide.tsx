@@ -1,7 +1,7 @@
 // "Einrichtung": what a fresh vizzy can be connected to, in one list at the
 // top of the "Aktuell" tab — Whisper for live lyrics, Spotify, Lyrics Helper.
 // Like the news below it, this is a shop window: every block is the same
-// component that sits at its fixed place (Lyrics tab, cockpit), with its
+// component that sits at its fixed place (the Verbindungen tab), with its
 // state next to it. Nothing here is required; the picture runs without it.
 
 import { useState, type ReactNode } from "react";
@@ -89,9 +89,9 @@ export function SetupGuide({ onTab }: { onTab: (tab: string) => void }) {
         done={whisperDone}
         title="Lyrics mitlesen"
         text={`vizzy schreibt mit, was gesungen wird, und zeigt es im Bild (${keyLabel("lyrics")}). Dafür lädt es einmal Whisper herunter. Das braucht eine Grafikkarte.`}
-        home="Lyrics → Whisper"
+        home="Verbindungen → Whisper"
         onHome={() => {
-          onTab("lyrics");
+          onTab("conn");
           revealSection("lyrics.server");
         }}
       >
@@ -102,7 +102,8 @@ export function SetupGuide({ onTab }: { onTab: (tab: string) => void }) {
         done={spotifyDone}
         title="Spotify verbinden"
         text="Welcher Song läuft, erkennt vizzy unter Windows auch so. Mit Spotify kommen Playlists für die Regie dazu, und Aufnahmen lassen sich einem Song zuordnen."
-        home={`Cockpit (${keyLabel("cockpit")})`}
+        home="Verbindungen"
+        onHome={() => onTab("conn")}
       >
         {inTauri ? <SpotifySection /> : appOnly}
       </Step>
@@ -110,7 +111,8 @@ export function SetupGuide({ onTab }: { onTab: (tab: string) => void }) {
         done={helperDone}
         title="Lyrics Helper verbinden"
         text="Kennt Lyrics Helper einen Song mit Zeiten, zeigt vizzy den Text pünktlich statt hinterher. Umgekehrt schickt vizzy dorthin, was es gehört hat."
-        home={`Cockpit (${keyLabel("cockpit")})`}
+        home="Verbindungen"
+        onHome={() => onTab("conn")}
       >
         {inTauri ? <NewHelperSection /> : appOnly}
       </Step>

@@ -4,6 +4,7 @@
 
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { keyLabel } from "../keys";
+import { useShownAbove } from "../ui/Detail";
 import { useNewHelper } from "../regie/newHelper";
 import { DEFAULT_CONFIG, PRESETS, lyrics, presetOf, useLyrics, type LyricsConfig } from "./store";
 import { sizeLabel, useWhisperLocal, whisperLocal } from "./whisperLocal";
@@ -373,5 +374,7 @@ export function hasLyricsControl(id: string): id is LyricsControlId {
 
 export function LyricsControl({ id }: { id: LyricsControlId }) {
   const C = CONTROLS[id];
-  return <C />;
+  // already on screen in the simple part of the tab
+  const above = useShownAbove(`lyrics:${id}`);
+  return above ? null : <C />;
 }
