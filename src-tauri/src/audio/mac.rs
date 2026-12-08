@@ -8,7 +8,7 @@
 //!
 //! | source kind | mechanism                                          |
 //! |-------------|----------------------------------------------------|
-//! | `Loopback`  | global tap, our own process excluded                |
+//! | `Loopback`  | global or output-stream tap, our process excluded   |
 //! | `App`       | tap over the single process object behind that PID  |
 //! | `Input`     | plain IOProc on the input device — no tap involved  |
 //!
@@ -568,6 +568,8 @@ fn check_float32(format: &AudioStreamBasicDescription, what: &str) -> Result<(),
 enum TapTarget {
     /// Everything the system plays, minus vizzy itself.
     Global,
+    /// Audio routed to the selected output device.
+    Output,
     /// A single process.
     Process(AudioObjectID),
 }
@@ -578,10 +580,11 @@ fn open_tap(
     target: TapTarget,
     output_device: AudioObjectID,
 ) -> Result<(Session, f64), Box<dyn Error>> {
+    let out_uid = device_uid(output_device).ok_or("output device has no UID")?;
     let description = unsafe {
         let alloc = CATapDescription::alloc();
         match target {
-            TapTarget::Global => {
+            TapTarget::Global | TapTarget::Output => {
                 // Excluding our own process object keeps a future
                 // sound-emitting scene from feeding back into the analyzer.
                 let own = process_object_for_pid(std::process::id());
@@ -589,10 +592,17 @@ fn open_tap(
                     .into_iter()
                     .map(|o| NSNumber::numberWithInt(o as c_int))
                     .collect();
-                CATapDescription::initStereoGlobalTapButExcludeProcesses(
-                    alloc,
-                    &NSArray::from_retained_slice(&excluded),
-                )
+                let excluded = NSArray::from_retained_slice(&excluded);
+                if matches!(target, TapTarget::Output) {
+                    CATapDescription::initExcludingProcesses_andDeviceUID_withStream(
+                        alloc,
+                        &excluded,
+                        &nsstr(&out_uid),
+                        0,
+                    )
+                } else {
+                    CATapDescription::initStereoGlobalTapButExcludeProcesses(alloc, &excluded)
+                }
             }
             TapTarget::Process(object) => {
                 let included = [NSNumber::numberWithInt(object as c_int)];
@@ -638,8 +648,6 @@ fn open_tap(
     let format: AudioStreamBasicDescription =
         get_prop(tap, global(kAudioTapPropertyFormat), "kAudioTapPropertyFormat")?;
     check_float32(&format, "tap format")?;
-
-    let out_uid = device_uid(output_device).ok_or("output device has no UID")?;
 
     // A private aggregate device is the only way to actually read a tap: the
     // output device provides the clock (sub-device list + main sub-device)
@@ -746,11 +754,13 @@ pub(super) fn capture_loop(
 ) -> Result<Option<SourceSpec>, Box<dyn Error>> {
     let (session, sample_rate) = match spec {
         SourceSpec::Loopback { device_id } => {
-            let device = resolve_device(
-                device_id.as_deref(),
-                kAudioHardwarePropertyDefaultOutputDevice,
-            )?;
-            open_tap(TapTarget::Global, device)?
+            let selected_output = device_id.as_deref().and_then(device_by_uid);
+            if let Some(device) = selected_output {
+                open_tap(TapTarget::Output, device)?
+            } else {
+                let device = default_device(kAudioHardwarePropertyDefaultOutputDevice)?;
+                open_tap(TapTarget::Global, device)?
+            }
         }
         SourceSpec::App { pid, name } => {
             eprintln!("[vizzy-audio] capturing app '{name}' (pid {pid})");

@@ -371,14 +371,17 @@ Produces two artifacts:
 ### macOS
 
 The plain build targets the host architecture; for **one DMG that runs
-on Intel and Apple Silicon** build universal:
+on Intel and Apple Silicon** build universal with the rustup toolchain:
 
 ```
+export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 npm run setup:mac
 npm run release:mac
 ```
 
-(`setup:mac` is a one-time `rustup target add` for both architectures.)
+`setup:mac` installs both architectures into the rustup toolchain once.
+The `PATH` line ensures the build uses that toolchain when another Rust
+installation, such as Homebrew's, is also available.
 
 | Artifact | Path |
 |---|---|
